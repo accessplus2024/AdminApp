@@ -1,4 +1,4 @@
-// api/lib/scraperFilters.js
+// api/_lib/scraperFilters.js
 //
 // Regras de filtro (ported 1:1 from the old Python sources/scrape.py). Pure functions,
 // no network — easy to unit test, which matters because this is exactly the kind of

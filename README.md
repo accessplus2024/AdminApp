@@ -76,7 +76,8 @@ An opportunity has three independent fields:
 ## Project structure
 
 ```
-api/                         Vercel serverless functions (Node)
+api/                         Vercel serverless functions (Node). Only files NOT under a
+                             folder starting with "_" become functions (Hobby plan: max 12)
   sentinel.js                Sentinel: research, validation, discovery, catalog review, deadline check
   cron/scrape-sources.js     Daily cron + panel actions: collect sites, research queue, enrich links
   lib/
@@ -88,6 +89,7 @@ api/                         Vercel serverless functions (Node)
     enrichment.js            Extra links (Serper, YouTube, Reddit) judged by the AI
     modelProvider.js         Which OpenAI-compatible API to call (NVIDIA by default)
     staleRecovery.js         Releases leads stuck in "pending"
+  _tests/                    Tests for api/sentinel.js
 mcp/                         MCP server: the Sentinel as tools for Claude (see mcp/README.md)
   reviewDecision.js          Hard checks for automatic approval
 src/                         React panel (Vite)
@@ -162,7 +164,7 @@ Access is controlled by Row Level Security: the panel and the MCP server act **a
 
 ### 1. Discovery
 
-- **Sources** (`api/lib/scraperSources.js`): the WordPress sites *Opportunities for Youth*, *Opportunity Desk* and *OYAOP*, plus the Instagram accounts switched on in the panel (currently `opportunities_corners`, `gyn_global`).
+- **Sources** (`api/_lib/scraperSources.js`): the WordPress sites *Opportunities for Youth*, *Opportunity Desk* and *OYAOP*, plus the Instagram accounts switched on in the panel (currently `opportunities_corners`, `gyn_global`).
 - **Keyword filter** (`scraperFilters.js`), applied to website and Instagram posts alike. A post passes only with:
   - a **clear level signal**: high school, teen, ages 13–18, gap year, undergraduate, international students, ensino médio, graduação…;
   - a **cost signal**: free, scholarship, fully funded, grant…;
@@ -229,7 +231,7 @@ Setting up the MCP server: see **`mcp/README.md`** (`npm run mcp:login`, then re
 bun test
 ```
 
-Tests sit next to the code (`*.test.js` / `*.test.mjs`) and use real cases from production (named in each test) so a fix can't silently regress. Pure files can also run with plain Node, e.g. `node api/lib/catalogMatch.test.mjs`.
+Tests sit next to the code (`*.test.js` / `*.test.mjs`) and use real cases from production (named in each test) so a fix can't silently regress. Pure files can also run with plain Node, e.g. `node api/_lib/catalogMatch.test.mjs`.
 
 Known failing tests, owned by the Sentinel author:
 
@@ -241,6 +243,7 @@ Known failing tests, owned by the Sentinel author:
 ## Deploying
 
 - **Vercel** builds and deploys every push to `main` (`vite build` for the panel; `api/` becomes serverless functions with up to 300 s each).
+- **Function limit:** on the Hobby plan a deployment can have at most 12 serverless functions, and Vercel turns **every file inside `api/`** into one. Put shared code and tests in folders starting with `_` (`api/_lib`, `api/_tests`); only real endpoints go directly in `api/`. Today there are 2: `api/sentinel.js` and `api/cron/scrape-sources.js`.
 - `main` is **protected**: work on a branch and open a pull request.
 
   ```bash

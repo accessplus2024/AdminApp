@@ -1,4 +1,4 @@
-// api/lib/deadlineCheck.js
+// api/_lib/deadlineCheck.js
 //
 // Verificação anual barata do catálogo: "a oportunidade ainda existe e qual é
 // o prazo?". Ao contrário da revisão completa (até 8 páginas + 2-3 chamadas

@@ -1,4 +1,4 @@
-// api/lib/scraperSources.js
+// api/_lib/scraperSources.js
 //
 // Config único das fontes web do scraper (ported from the old Scrapers/sources/config.json).
 //
@@ -12,7 +12,7 @@
 //   O código de Chromium saiu em 2026-11-28.
 // - Admissions Angle: era UM artigo fixo, não um feed — repetia os mesmos itens.
 // - Reddit: deixou de ser fonte de descoberta (2026-08); continua só como busca
-//   no enriquecimento de links (api/lib/enrichment.js, via Serper).
+//   no enriquecimento de links (api/_lib/enrichment.js, via Serper).
 // - Bright Scholarship: nunca gerou lead (desligada em 2026-11-28).
 export const FONTES = [
   { nome: 'Opportunity Desk', url: 'https://opportunitydesk.org', metodo: 'wp', tipo: 'feed', ativo: true },

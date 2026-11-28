@@ -37,7 +37,7 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 // Import dinâmico: sentinel.js lê process.env no topo do módulo, então o .env
 // precisa estar carregado antes. Recarga a quente: o servidor reimporta api/sentinel.js sempre que o arquivo
 // muda (ver loadSentinel), então ajustes no validador valem na próxima chamada
-// de ferramenta, sem reconectar o MCP. Os módulos que ele importa (api/lib/*)
+// de ferramenta, sem reconectar o MCP. Os módulos que ele importa (api/_lib/*)
 // continuam em cache.
 const SENTINEL_PATH = resolve(ROOT, 'api/sentinel.js');
 let sentinelMtime = 0;
@@ -79,7 +79,7 @@ const {
 const { buildNewsletterHtml } = await import('../src/lib/newsletterHtml.js');
 const { parseCatalogDeadline } = await import('../src/lib/deadline.js');
 const { approvalChecks, isOfficialLink } = await import('./reviewDecision.js');
-const { enriquecerAutomaticamente } = await import('../api/lib/enrichment.js');
+const { enriquecerAutomaticamente } = await import('../api/_lib/enrichment.js');
 
 // Toda saída de log vai para stderr: stdout é o canal do protocolo MCP.
 const log = (...args) => console.error('[access-mcp]', ...args);
@@ -460,7 +460,7 @@ function getDiscovery(id) {
   return discovery;
 }
 
-// Mantém o lead "vivo": a recuperação de travados (api/lib/staleRecovery.js)
+// Mantém o lead "vivo": a recuperação de travados (api/_lib/staleRecovery.js)
 // devolve para a fila o que fica em "pending" sem update por 10 min.
 async function touchLead(supabase, sourceUrl) {
   await supabase.from('sentinel_posts').update({ updated_at: new Date().toISOString() })

@@ -1,4 +1,4 @@
-// api/lib/scraperFetch.js
+// api/_lib/scraperFetch.js
 //
 // Fetches WordPress REST feeds (with retry/backoff on 429/503, same idea as the old
 // Python _get_retry), and falls back to plain RSS parsing if the REST endpoint is
