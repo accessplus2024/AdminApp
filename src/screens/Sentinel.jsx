@@ -46,6 +46,8 @@ const MODEL_LABELS = {
   'z-ai/glm-5.2': 'GLM 5.2',
   'minimaxai/minimax-m3.1-flash': 'MiniMax M3.1 Flash',
   'z-ai/glm-5.3-flash': 'GLM 5.3 Flash',
+  'nvidia/nemotron-3-ultra-550b-a55b': 'Nemotron 3 Ultra',
+  'stepfun-ai/step-5-preview': 'Step 5 Preview',
 };
 const SOURCE_AUTHORITY_LABELS = {
   official_rules_or_application: 'Regulamento ou inscrição oficial',

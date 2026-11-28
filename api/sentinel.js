@@ -13,7 +13,10 @@ export const config = { maxDuration: 300 };
 // fim de vida, a API responde HTTP 410. openai/gpt-oss-20b saiu em 2026-11-18 e
 // z-ai/glm-5.2 em 2026-08-21 — o Sentinel inteiro parou. Em produção, prefira
 // definir SENTINEL_MODELS no Vercel; este padrão é só a rede de segurança.
-const DEFAULT_MODELS = ['minimaxai/minimax-m3.1-flash', 'z-ai/glm-5.3-flash'];
+// Testado em 2026-11-28 (mesma chamada JSON do Sentinel): MiniMax M3.1 Flash
+// 2,7s, Nemotron 3 Ultra 1,5s, Step 5 Preview 8,8s. GLM 5.3 Flash e Kimi K3.1
+// Pro estouraram o tempo; Mistral Large 4 levou 84s.
+const DEFAULT_MODELS = ['minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3-ultra-550b-a55b', 'stepfun-ai/step-5-preview'];
 const CONFIGURED_MODELS = (process.env.SENTINEL_MODELS || DEFAULT_MODELS.join(','))
   .split(',')
   .map((model) => model.trim())
