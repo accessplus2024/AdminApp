@@ -801,3 +801,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
 .research-proposal--compact .research-change-values > span { transform: rotate(90deg); justify-self: start; }
 .research-proposal--compact .research-proposal-footer { padding: 0 16px 16px; flex-wrap: wrap; }
 .research-proposal--compact .research-proposal-footer > span { flex: 1 1 100%; }
+
+/* Verificação anual de prazos (Sentinel → Revisar catálogo) */
+.deadline-report { margin: 12px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.deadline-report li + li { margin-top: 4px; }

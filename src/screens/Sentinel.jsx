@@ -7,7 +7,7 @@ import { Ic } from '../lib/icons';
 import { buildCitationUrl } from '../lib/citationUrl';
 import { formatElapsedDuration } from '../lib/sentinelTime';
 import { availabilityVariant, OPPORTUNITY_AVAILABILITY, opportunityAvailability } from '../lib/opportunityAvailability';
-import {
+import { checkCatalogDeadlines,
   addManualOpportunity, applyResearchProposal, dismissSentinelPost, fetchResearchRun, fetchResearchRuns,
   fetchSentinelPostCounts, fetchSentinelPosts,
   PROPOSAL_STATUS, RESEARCH_RUN_STATUS, rejectResearchProposal, researchCatalogOpportunities,
@@ -32,6 +32,13 @@ const FIELD_LABELS = {
 const RUN_TYPES = {
   discovery: 'Descoberta no Instagram', manual: 'Pesquisa por URL', catalog_review: 'Revisão do catálogo',
   enrichment: 'Enriquecimento de links', web_research: 'Pesquisa de candidatos (sites)',
+  deadline_check: 'Verificação de prazos',
+};
+const DEADLINE_RESULT_LABELS = {
+  deadline: 'prazo atualizado', rolling: 'inscrições contínuas', closed: 'marcada como inscrições encerradas',
+  proposal: 'sugestão da IA para revisar', dead_link: 'link quebrado — corrigir manualmente',
+  fetch_failed: 'não foi possível abrir a página', unchanged: 'página igual à da última verificação',
+  nothing: 'sem prazo novo na página', failed: 'erro ao salvar',
 };
 const MODEL_LABELS = {
   'openai/gpt-oss-20b': 'GPT OSS 20B',
@@ -458,6 +465,8 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
   const [runs, setRuns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [researching, setResearching] = useState(false);
+  const [checkingDeadlines, setCheckingDeadlines] = useState(false);
+  const [deadlineReport, setDeadlineReport] = useState(null);
   const [manualBusy, setManualBusy] = useState(false);
   const [reviewingId, setReviewingId] = useState(null);
   const [manualUrl, setManualUrl] = useState('');
@@ -816,6 +825,25 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
     finally { setManualBusy(false); }
   };
 
+  // Verificação anual de prazos: barata (sem IA na maioria dos casos). O que
+  // a página oficial confirma com citação literal é aplicado direto; o que a
+  // IA sugere vira proposta pendente na lista abaixo.
+  const runDeadlineCheck = async () => {
+    setCheckingDeadlines(true); setNotice(null); setDeadlineReport(null);
+    try {
+      const result = await checkCatalogDeadlines();
+      setDeadlineReport(result);
+      const c = result.counts || {};
+      const applied = (c.deadline || 0) + (c.rolling || 0) + (c.closed || 0);
+      setNotice({ type: 'success', text: result.checked
+        ? `${result.checked} verificadas: ${applied} atualizadas automaticamente, ${c.proposal || 0} sugestões para revisar, ${c.dead_link || 0} links quebrados, ${(c.nothing || 0) + (c.unchanged || 0)} sem novidade.`
+        : 'Nenhuma oportunidade precisa de verificação agora.' });
+      await load();
+      if (applied) await onCatalogChanged?.();
+    } catch (error) { setNotice({ type: 'error', text: error.message }); }
+    finally { setCheckingDeadlines(false); }
+  };
+
   const runCatalogResearch = async () => {
     const ids = [...selected].map(Number);
     if (!ids.length) return;
@@ -919,6 +947,10 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
             <div><span className="sentinel-eyebrow">REVISÃO ASSISTIDA</span><h2>Compare fontes e revise cada mudança.</h2><p>O Sentinel compara as oportunidades com páginas oficiais. Você escolhe quais sugestões aplicar.</p></div>
             <div className="research-hero-counter"><strong>{selected.size}</strong><span>{selected.size === 1 ? 'selecionada' : 'selecionadas'}</span><Button variant="primary" iconLeft={Ic('sparkles', 'ico-xs')} onClick={runCatalogResearch} disabled={!perms.canWrite || researching || selected.size === 0}>{researching ? 'Pesquisando…' : 'Gerar propostas'}</Button></div>
           </section>
+          <Card><CardHeader><CardTitle style={{ fontSize: 16 }}>Verificação anual de prazos</CardTitle><p className="card-helper">Confere até 15 oportunidades com prazo vencido, vazio ou só com o mês. Prazos confirmados na página oficial são atualizados na hora; sugestões da IA aparecem para revisão.</p></CardHeader><CardBody>
+            <Button variant="outline" iconLeft={Ic('calendar', 'ico-xs')} onClick={runDeadlineCheck} disabled={!perms.canWrite || checkingDeadlines}>{checkingDeadlines ? 'Verificando…' : 'Verificar prazos'}</Button>
+            {deadlineReport?.results?.length > 0 && <ul className="deadline-report">{deadlineReport.results.map((item) => <li key={item.id}><strong>{item.title}</strong> — {DEADLINE_RESULT_LABELS[item.kind] || item.kind}{item.applied?.deadline ? `: ${item.applied.deadline}` : ''}{item.proposal?.value ? `: ${item.proposal.value} (sugestão)` : ''}</li>)}</ul>}
+          </CardBody></Card>
           {progress && <div className="research-progress"><div style={{ width: `${Math.min(100, (progress.processed / progress.total) * 100)}%` }} /><span>{progress.processed} de {progress.total} {progress.total === 1 ? 'pesquisada' : 'pesquisadas'}</span></div>}
 
           <Card>

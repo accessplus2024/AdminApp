@@ -391,7 +391,7 @@ async function authorize(req, supabase) {
   return data.user;
 }
 
-const emptyMetrics = () => ({ modelCalls: 0, pageFetches: 0, inputTokens: 0, outputTokens: 0 });
+export const emptyMetrics = () => ({ modelCalls: 0, pageFetches: 0, inputTokens: 0, outputTokens: 0 });
 export function addMetrics(...items) {
   return items.reduce((total, item) => ({
     modelCalls: total.modelCalls + Number(item?.modelCalls || 0),
@@ -870,7 +870,7 @@ async function fetchReaderPage(url, { maxChars, discoverLinks, linkContext, page
   };
 }
 
-async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, linkContext = {} } = {}) {
+export async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, linkContext = {} } = {}) {
   if (DOCUMENT_SOURCE_PATTERN.test(url)) {
     try {
       return await fetchReaderPage(url, { maxChars, discoverLinks, linkContext });
@@ -1195,7 +1195,7 @@ export function parseJsonObject(raw) {
   }
 }
 
-async function callStructuredModel(system, user, options = {}) {
+export async function callStructuredModel(system, user, options = {}) {
   let metrics = emptyMetrics();
   const attempts = [];
   let lastError;
@@ -2472,7 +2472,7 @@ function normalizedText(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-function comparableEvidenceText(value) {
+export function comparableEvidenceText(value) {
   return normalizedText(decodeHtmlEntities(value)).replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
@@ -2583,7 +2583,9 @@ const REGISTRATION_RANGE_PATTERN = /\binscri(?:cao|coes)\b[^.!?;]{0,35}?(\d{1,2}
 const REGISTRATION_WRITTEN_RANGE_PATTERN = new RegExp(`\\b(?:periodo\\s+(?:para|de)\\s+)?inscri(?:cao|coes)\\b[^.!?;]{0,140}?\\bde\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:de\\s+)?(${MONTH_PATTERN})\\s*(?:de|,)?\\s*(20\\d{2})?\\s*(?:a|ate|ao|[-\\u2013\\u2014])\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:de\\s+)?(${MONTH_PATTERN})\\s*(?:de|,)?\\s*(20\\d{2})?\\b`, 'g');
 const REVERSED_REGISTRATION_RANGE_PATTERN = /(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](20\d{2}))?\s*(?:a|ate|ao|[-\u2013\u2014])\s*(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](20\d{2}))?[^.!?;]{0,180}\b(?:periodo[^.!?;]{0,120})?inscri(?:cao|coes)\b/g;
 const DATE_BEFORE_DEADLINE_LABEL_PATTERN = /(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](20\d{2}))?\s*(?:[-\u2013\u2014:]\s*)?(?:(?:termino|encerramento|fim|prazo final)[^.!?;]{0,55}inscri(?:cao|coes)|(?:application|registration)\s+deadline)\b/g;
-const CLOSED_APPLICATION_PATTERN = /\b(?:applications?|registration|submissions?|inscri(?:ção|ções|cao|coes))\b[^.!?]{0,100}\b(?:closed|encerrad[ao]s?|finalizad[ao]s?|no longer\s+(?:open|accepted))\b/i;
+// "já acabaram"/"encerraram"/"have ended" também (caso real, 2026-11-28:
+// Programa Bloomer — "A inscrições do Processo Seletivo 2027 já acabaram").
+const CLOSED_APPLICATION_PATTERN = /\b(?:applications?|registration|submissions?|inscri(?:ção|ções|cao|coes))\b[^.!?]{0,100}\b(?:closed|ended|encerrad[ao]s?|finalizad[ao]s?|acabaram|encerraram|terminaram|no longer\s+(?:open|accepted))\b/i;
 
 function sourceDeadlineWindows(source) {
   const text = String(source?.text || '');
@@ -3508,6 +3510,17 @@ export default async function handler(req, res) {
       const result = await addManual(supabase, String(req.body?.url || '').trim(), run.id);
       await finalizeRun(supabase, run.id, { processed: 1, succeeded: result.status === 'failed' ? 0 : 1, failed: result.status === 'failed' ? 1 : 0 }, result.metrics);
       return res.status(200).json({ ...result, runId: run.id });
+    }
+    if (action === 'deadline-check') {
+      // Verificação anual barata de prazos (api/lib/deadlineCheck.js). Import
+      // dinâmico: o módulo importa este arquivo, então não pode ser estático.
+      const { runDeadlineCheck, MAX_PER_RUN } = await import('./lib/deadlineCheck.js');
+      const ids = [...new Set((req.body?.opportunityIds || []).map(Number).filter(Number.isFinite))].slice(0, MAX_PER_RUN);
+      run = await createRun(supabase, user, 'deadline_check', ids.length || MAX_PER_RUN, ids.length ? { selected_ids: ids } : {});
+      const outcome = await runDeadlineCheck(supabase, { runId: run.id, userId: user.id, opportunityIds: ids.length ? ids : null });
+      const failed = (outcome.counts.failed || 0) + (outcome.counts.fetch_failed || 0);
+      await finalizeRun(supabase, run.id, { processed: outcome.checked, succeeded: outcome.checked - failed, failed }, outcome.metrics);
+      return res.status(200).json({ ...outcome, runId: run.id });
     }
     if (action === 'review-start') {
       const ids = [...new Set((req.body?.opportunityIds || []).map(Number).filter(Number.isFinite))];
