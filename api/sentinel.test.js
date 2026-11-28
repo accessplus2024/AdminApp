@@ -75,6 +75,24 @@ describe('Sentinel catalog evidence validation', () => {
     expect(discoveryPrompt(false)).not.toContain('audience');
   });
 
+  test('programa nacional brasileiro (site .br) qualifica sem a palavra "Brasil" (caso real: Programa Bloomer)', () => {
+    const sources = [{
+      url: 'https://www.institutoblooma.org.br/bloomer',
+      text: 'O Programa Bloomer é um ecossistema vivo - criado para transformar potencial em trajetórias reais ao longo dos três anos do ensino médio. Bolsa de R$ 5000.',
+      trust: { trust_rank: 3 },
+    }];
+    expect(normalizeQualification({
+      verdict: 'qualified', reason: 'Programa para meninas do ensino médio.',
+      evidence: [{ quote: 'transformar potencial em trajetórias reais ao longo dos três anos do ensino médio', source_url: sources[0].url }],
+    }, sources)).toMatchObject({ verdict: 'qualified' });
+    // o mesmo texto num site de fora do Brasil continua exigindo prova de alcance
+    const foreign = [{ ...sources[0], url: 'https://example.org/program' }];
+    expect(normalizeQualification({
+      verdict: 'qualified', reason: 'x',
+      evidence: [{ quote: 'transformar potencial em trajetórias reais ao longo dos três anos do ensino médio', source_url: foreign[0].url }],
+    }, foreign)).toMatchObject({ verdict: 'uncertain' });
+  });
+
   test('valida literalmente o alcance a jovens brasileiros', () => {
     const sources = [{
       url: 'https://example.org/rules',
