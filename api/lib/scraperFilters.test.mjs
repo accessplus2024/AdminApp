@@ -78,11 +78,15 @@ assert.equal(profissional.passou, false, 'programa para jovens profissionais con
 assert.equal(FILTROS.maxNovosPorSite, 10);
 console.log('ok: passaFiltro');
 
-// slugTitulo: mesma oportunidade com nomes ligeiramente diferentes -> mesmo slug
+// slugTitulo: mesma oportunidade escrita com artigo/pontuação/ordem diferentes
+// -> mesmo slug. O ano e siglas CONTAM de propósito (ver SLUG_STOP em
+// scraperFilters.js: a mesma olimpíada em 2025 e 2026 não pode virar o mesmo
+// slug); títulos reescritos de outro jeito são pegos por catalogMatch.js.
 assert.equal(
   slugTitulo('The Global Youth Leadership Summit 2026'),
-  slugTitulo('Global Youth Leadership Summit (GYLS)'),
+  slugTitulo('Global Youth Leadership Summit, 2026'),
 );
+assert.notEqual(slugTitulo('Math Olympiad 2025'), slugTitulo('Math Olympiad 2026'));
 assert.notEqual(slugTitulo('Ocean Science Bowl'), slugTitulo('Math Olympiad'));
 console.log('ok: slugTitulo groups equivalent titles');
 

@@ -5,7 +5,9 @@ const today = new Date(2026, 10, 16); // 16 Nov 2026 -> janela até 31 Dez 2026
 
 describe('catalog refresh triage', () => {
   test('window ends at the end of next month', () => {
-    expect(windowEnd(today).toISOString().slice(0, 10)).toBe('2026-12-31');
+    // Data local (não toISOString, que converte para UTC e muda o dia fora do Brasil).
+    const end = windowEnd(today);
+    expect([end.getFullYear(), end.getMonth() + 1, end.getDate()]).toEqual([2026, 12, 31]);
   });
 
   test('buckets deadlines by how likely a review lands them in the window', () => {
