@@ -26,7 +26,7 @@ Evitar dashboards SaaS genéricos cheios de cartões decorativos, métricas sem 
 2. Priorizar a próxima decisão: hierarquia e texto devem deixar claro o que o editor pode fazer agora.
 3. Manter o catálogo como fonte de verdade: newsletter, pesquisa e logs registram contexto sem alterar a exibição pública por acidente.
 4. Usar densidade com propósito: dados operacionais podem ser compactos, desde que continuem escaneáveis.
-5. Preservar controle humano: sugestões e automações nunca substituem aprovação editorial explícita.
+5. Preservar controle humano: automações só publicam o que passa em travas escritas em código, toda decisão fica registrada e pode ser desfeita, e o que é duvidoso continua para um humano.
 
 ## Accessibility & Inclusion
 

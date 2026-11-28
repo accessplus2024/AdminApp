@@ -14,9 +14,10 @@
 //   - gravação como PROPOSTA (sentinel_research_proposals), que um humano
 //     aplica ou rejeita na tela Sentinel, como qualquer outra revisão.
 //
-// Nenhuma ferramenta aqui edita `opportunities` diretamente. Um modelo fraco
-// pode, no máximo, gerar uma proposta ruim que a validação poda e que um
-// humano ainda precisa aprovar.
+// As ferramentas de revisão geram PROPOSTAS. A exceção (2026-11-28) é
+// decide_opportunity, da revisão diária: ela muda o status de itens em
+// "Revisar", mas só aprova o que passa nas travas de mcp/reviewDecision.js,
+// e toda decisão fica registrada no histórico do Sentinel.
 //
 // Uso: ver mcp/README.md.
 
@@ -49,6 +50,7 @@ let {
   researchBriefPrompt, researchExistingOpportunity, sourcesForPrompt,
   attachLeadSource, discoveryLeadSource, discoveryPrompt, discoveryResearchUrl, extractUrl,
   normalizeKeywordTags, processPost, scrapeInstagramLeads,
+  fetchPageText, comparableEvidenceText, normalizeDeadlineOutput, updateRun,
 } = {};
 async function loadSentinel() {
   const mtime = statSync(SENTINEL_PATH).mtimeMs;
@@ -63,6 +65,7 @@ async function loadSentinel() {
     researchBriefPrompt, researchExistingOpportunity, sourcesForPrompt,
     attachLeadSource, discoveryLeadSource, discoveryPrompt, discoveryResearchUrl, extractUrl,
     normalizeKeywordTags, processPost, scrapeInstagramLeads,
+    fetchPageText, comparableEvidenceText, normalizeDeadlineOutput, updateRun,
   } = mod);
   if (sentinelMtime) log('api/sentinel.js recarregado');
   sentinelMtime = mtime;
@@ -75,6 +78,8 @@ const {
 } = await import('../src/lib/newsletterRecords.js');
 const { buildNewsletterHtml } = await import('../src/lib/newsletterHtml.js');
 const { parseCatalogDeadline } = await import('../src/lib/deadline.js');
+const { approvalChecks, isOfficialLink } = await import('./reviewDecision.js');
+const { enriquecerAutomaticamente } = await import('../api/lib/enrichment.js');
 
 // Toda saída de log vai para stderr: stdout é o canal do protocolo MCP.
 const log = (...args) => console.error('[access-mcp]', ...args);
@@ -186,7 +191,8 @@ const server = new McpServer(
       'Cada etapa devolve as instruções exatas da próxima. Toda citação precisa ser um trecho LITERAL e contínuo das fontes devolvidas, com a URL exata — citações não literais são descartadas pela validação.',
       'O resultado final é uma proposta pendente que um humano aplica ou rejeita na tela Sentinel do painel; nada é publicado direto.',
       'Oportunidades NOVAS: ache o link oficial (busca na web sua ou list_discovery_leads, a fila do Instagram), confira com check_duplicate e siga start_discovery -> submit_discovery_brief -> submit_discovery_entry. O resultado entra no catálogo com status "Revisar" (um humano aprova); duplicatas nunca sobrescrevem o catálogo.',
-      'Catálogo desatualizado: list_refresh_candidates ordena as oportunidades pela chance de uma revisão (start_review) colocá-las na janela da newsletter.',
+      'Revisão diária (fila Revisar): list_review_queue mostra cada item com as travas de aprovação; decide_opportunity aprova (só se todas as travas passarem; aprovar dispara o enriquecimento de links), rejeita (com motivo) ou deixa para um humano. Na dúvida, deixe para um humano.',
+            'Catálogo desatualizado: list_refresh_candidates ordena as oportunidades pela chance de uma revisão (start_review) colocá-las na janela da newsletter.',
       'Newsletter: list_newsletter_candidates mostra o que pode entrar numa edição (mesmas regras da tela Newsletter); create_newsletter_draft / update_newsletter_draft gravam SOMENTE rascunhos. Título, prazo, taxas e link de cada oportunidade vêm sempre do catálogo; você pode reescrever o resumo (summary) e a elegibilidade. Marcar como pronta ou enviada é feito por um humano no painel.',
     ].join(' '),
   },
@@ -960,6 +966,148 @@ server.registerTool('preview_newsletter', {
   const { supabase } = await session();
   const issue = await loadIssue(supabase, id);
   return text(buildNewsletterHtml(issue, issue.entries));
+}));
+
+
+// ---------------------------------------------------------------------------
+// Revisão diária do Claude (2026-11-28): a fila "Revisar" é decidida por uma
+// tarefa agendada. O modelo decide, mas o código impõe as travas de
+// mcp/reviewDecision.js — uma aprovação que não passa nelas é recusada e o
+// item continua em "Revisar" para um humano. Toda decisão fica registrada em
+// sentinel_research_proposals (status approved/rejected) numa execução
+// 'claude_review' por dia.
+// ---------------------------------------------------------------------------
+let dailyReviewRun = null;
+async function claudeReviewRun(supabase, user) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (dailyReviewRun?.day === today) return dailyReviewRun;
+  const run = await createRun(supabase, user, 'claude_review', 0, { day: today, client: 'mcp' });
+  dailyReviewRun = { day: today, id: run.id, processed: 0, approved: 0, rejected: 0 };
+  return dailyReviewRun;
+}
+
+const clip = (value, max) => {
+  const textValue = Array.isArray(value) ? value.join(', ') : String(value ?? '');
+  return textValue.length > max ? `${textValue.slice(0, max)}…` : textValue;
+};
+
+server.registerTool('list_review_queue', {
+  title: 'Fila de revisão (Revisar)',
+  description: 'Oportunidades em "Revisar", mais antigas primeiro, em formato compacto, com o resultado das travas de aprovação (o que impede aprovar agora). Use antes de decide_opportunity.',
+  inputSchema: { limit: z.number().int().min(1).max(50).default(15) },
+}, safe(async ({ limit }) => {
+  const { supabase } = await session();
+  const { data, error } = await supabase.from('opportunities')
+    .select('id, title, description, link, deadline, cost, level, audience, location, type, language, eligibility, qualification_status, qualification_reason, created_at')
+    .eq('status', 'Revisar').order('created_at', { ascending: true }).limit(limit);
+  if (error) throw error;
+  const { count } = await supabase.from('opportunities').select('id', { count: 'exact', head: true }).eq('status', 'Revisar');
+  return text({
+    total_em_revisar: count ?? data.length,
+    itens: data.map((row) => ({
+      id: row.id, title: row.title, link: row.link, deadline: row.deadline, cost: row.cost, level: row.level,
+      audience: row.audience, location: clip(row.location, 120), type: row.type, language: row.language,
+      description: clip(row.description, 400), eligibility: clip(row.eligibility, 400),
+      qualification: row.qualification_status, qualification_reason: clip(row.qualification_reason, 200),
+      travas: approvalChecks(row),
+    })),
+  });
+}));
+
+server.registerTool('decide_opportunity', {
+  title: 'Decidir item da fila Revisar',
+  description: [
+    'Aprova, rejeita ou deixa para um humano uma oportunidade em "Revisar".',
+    'approve: só funciona se TODAS as travas passarem (link oficial, não desqualificada, custo Gratuito/Bolsa/Totalmente Financiado, nível preenchido, prazo futuro ou contínuo). Você pode corrigir o link (official_link) e/ou o prazo (deadline + deadline_quote) na mesma chamada: o servidor abre o link oficial e só aceita o prazo se a citação existir literalmente na página. Aprovar dispara o enriquecimento automático de links.',
+    'reject: para itens claramente fora do público (pós-graduação/profissional, só para outro país, pago sem bolsa, youth summit/fórum, organização em vez de pessoa). A oportunidade é EXCLUÍDA do catálogo (título e link ficam guardados para a coleta não trazê-la de novo). Exige reason em português.',
+    'skip: na dúvida — o item fica em Revisar para um humano. Exige reason.',
+  ].join(' '),
+  inputSchema: {
+    id: z.number().int(),
+    decision: z.enum(['approve', 'reject', 'skip']),
+    reason: z.string().min(5).describe('Motivo curto em português (aparece no histórico do painel)'),
+    official_link: z.string().url().optional().describe('Link oficial correto, se o atual for Instagram/agregador'),
+    deadline: z.string().optional().describe('Prazo no formato "D de mês de YYYY" ou "Inscrições contínuas"'),
+    deadline_quote: z.string().optional().describe('Frase copiada LITERALMENTE da página oficial que comprova o prazo'),
+  },
+}, safe(async ({ id, decision, reason, official_link: officialLink, deadline, deadline_quote: deadlineQuote }) => {
+  const { supabase, user } = await session();
+  const opportunity = await loadOpportunity(supabase, id);
+  if (opportunity.status !== 'Revisar') throw new Error(`A oportunidade ${id} está em "${opportunity.status}", não em "Revisar".`);
+  if (decision === 'skip') return text({ id, decision: 'skip', message: 'Fica em Revisar para um humano.', reason });
+
+  const run = await claudeReviewRun(supabase, user);
+  const original = { status: opportunity.status, link: opportunity.link, deadline: opportunity.deadline, inscricoes: opportunity.inscricoes ?? null, qualification_status: opportunity.qualification_status };
+  const now = new Date().toISOString();
+  let patch;
+  const evidence = {};
+
+  if (decision === 'reject') {
+    // Fora do público: registra a decisão, guarda título/link em
+    // discarded_opportunities (impede a coleta de trazer de novo) e apaga a
+    // linha do catálogo — mesma regra do botão Descartar do painel.
+    await supabase.from('sentinel_research_proposals').insert({
+      run_id: run.id, opportunity_id: id, status: 'rejected', source_url: opportunity.link,
+      original, proposed: { ...original, status: '(excluída)' }, changes: { status: { before: original.status, after: '(excluída)' } },
+      evidence, approved_fields: [], reviewed_by: user.id, reviewed_at: now,
+      notes: `Revisão diária do Claude (rejeitada e excluída do catálogo): ${reason}`,
+    });
+    const { error: logError } = await supabase.from('discarded_opportunities')
+      .insert({ opportunity_id: id, title: opportunity.title || '(sem título)', link: opportunity.link || null, reason, source: 'claude' });
+    if (logError) throw logError;
+    await supabase.from('sentinel_posts').update({ status: 'rejected', error: `Descartada pela revisão diária: ${reason}` }).eq('opportunity_id', id);
+    const { error: deleteError } = await supabase.from('opportunities').delete().eq('id', id);
+    if (deleteError) throw deleteError;
+    run.processed += 1;
+    run.rejected += 1;
+    await updateRun(supabase, run.id, { status: 'completed', requested_count: run.processed, processed_count: run.processed, succeeded_count: run.processed, completed_at: now, metadata: { day: run.day, client: 'mcp', approved: run.approved, rejected: run.rejected } });
+    return text({ id, decision, applied: true, deleted: true, title: opportunity.title, reason });
+  } else {
+    const candidate = { ...opportunity };
+    if (officialLink) {
+      if (!isOfficialLink(officialLink)) throw new Error('official_link também não é oficial (Instagram/agregador).');
+      candidate.link = officialLink;
+    }
+    if (deadline) {
+      if (!deadlineQuote) throw new Error('Para mudar o prazo, envie deadline_quote (frase literal da página oficial).');
+      let page;
+      try { page = await fetchPageText(candidate.link, { maxChars: 40_000 }); }
+      catch (error) { throw new Error(`Não consegui abrir o link oficial para conferir o prazo: ${error.message}`); }
+      if (!comparableEvidenceText(page.text).includes(comparableEvidenceText(deadlineQuote))) {
+        throw new Error('A citação do prazo não aparece literalmente no link oficial. Nada foi alterado.');
+      }
+      candidate.deadline = /contínu|continu|rolling/i.test(deadline) ? 'Inscrições contínuas' : (normalizeDeadlineOutput(deadline) || deadline);
+      evidence.deadline = { quote: deadlineQuote, source_url: page.url, kind: 'application_deadline' };
+    }
+    const checks = approvalChecks(candidate);
+    if (!checks.ok) {
+      return text({ id, decision: 'approve', applied: false, message: 'Aprovação recusada pelas travas; o item continua em Revisar.', travas: checks.failures });
+    }
+    patch = { status: 'Aprovada', inscricoes: 'Aberta' };
+    if (candidate.link !== opportunity.link) patch.link = candidate.link;
+    if (candidate.deadline !== opportunity.deadline) patch.deadline = candidate.deadline;
+  }
+
+  const { error: updateError } = await supabase.from('opportunities').update(patch).eq('id', id);
+  if (updateError) throw updateError;
+  const changes = Object.fromEntries(Object.entries(patch).map(([field, after]) => [field, { before: original[field] ?? opportunity[field] ?? null, after }]));
+  await supabase.from('sentinel_research_proposals').insert({
+    run_id: run.id, opportunity_id: id, status: decision === 'approve' ? 'approved' : 'rejected', source_url: patch.link || opportunity.link,
+    original, proposed: { ...original, ...patch }, changes, evidence, approved_fields: decision === 'approve' ? Object.keys(patch) : [],
+    reviewed_by: user.id, reviewed_at: now, notes: `Revisão diária do Claude (${decision === 'approve' ? 'aprovada' : 'rejeitada'}): ${reason}`,
+  });
+  run.processed += 1;
+  run[decision === 'approve' ? 'approved' : 'rejected'] += 1;
+  await updateRun(supabase, run.id, { status: 'completed', requested_count: run.processed, processed_count: run.processed, succeeded_count: run.processed, completed_at: now, metadata: { day: run.day, client: 'mcp', approved: run.approved, rejected: run.rejected } });
+
+  let enrichment = null;
+  if (decision === 'approve') {
+    try {
+      const result = await enriquecerAutomaticamente(supabase, id);
+      enrichment = { avaliados: result.avaliados, adicionados: result.adicionados, erros: result.errors || null };
+    } catch (error) { enrichment = { erro: error.message }; }
+  }
+  return text({ id, decision, applied: true, changes, enrichment });
 }));
 
 server.registerPrompt('review_opportunity', {

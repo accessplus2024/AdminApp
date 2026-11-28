@@ -36,77 +36,48 @@
 //      every candidate (confident or not) for a human to pick from.
 //
 // Triggers:
-//   GET  (Vercel Cron only, see vercel.json) — COLLECT across all active
-//        sources, then RESEARCH automatically (capped at HARD_MAX_CANDIDATES),
-//        then the automatic ENRICH pass. Once/day (Vercel Hobby plan limit).
-//   POST (from the admin app's "Web" screen, Admin/Editor only) —
+//   GET  (Vercel Cron, see vercel.json; needs CRON_SECRET) — daily: COLLECT,
+//        then RESEARCH at most CRON_MAX_RESEARCH queued leads (on Mondays it
+//        collects Instagram instead), then the automatic ENRICH pass.
+//   POST (Sentinel screen, Admin/Editor only) —
 //        { action: 'collect', sites?: string[] }  -> phase 1, a chosen subset or all.
-//        { action: 'research', postIds?, maxCandidates? } -> phase 2, either
-//          specific queued rows (postIds) or the oldest `maxCandidates` queued
-//          rows (default 10, max 25 — same cap Sentinel's Instagram flow uses).
-//          Mostly useful now to force a run sooner than the daily cron.
-//        { action: 'delete', postIds } -> remove processed rows (never 'pending').
-//        { action: 'enrich', opportunityId } -> phase 3 (optional, manual, per
-//          opportunity, only meaningful once it's already 'qualified'): search
-//          Serper + YouTube Data API + Reddit, ask the AI to flag which results
-//          actually look related, and return the list for a human to review —
-//          nothing is saved yet.
-//        { action: 'enrich_confirm', opportunityId, resources } -> save only the
-//          items a human actually picked from the 'enrich' response.
+//        { action: 'research_start' | 'research' | 'cancel_research', ... } -> phase 2.
+//        { action: 'enrich_auto', opportunityId } -> enrich one opportunity now
+//          (search + AI check; saves only high-confidence links).
 
 import { createClient } from '@supabase/supabase-js';
 import { FONTES, FONTES_SEMPRE_ATIVAS, FILTROS } from '../lib/scraperSources.js';
-import { coletarWp, coletarRss, coletarJs } from '../lib/scraperFetch.js';
+import { coletarWp, coletarRss } from '../lib/scraperFetch.js';
 import { passaFiltro, slugTitulo, pontuarItem } from '../lib/scraperFilters.js';
-import { extrairCandidatosDaListagem } from '../lib/listingExtractor.js';
-import { coletarReddit, fetchActiveRedditSubreddits } from '../lib/redditScraper.js';
-import { buscarCandidatosDeEnriquecimento, confirmarEnriquecimento, enriquecerAutomaticamente } from '../lib/enrichment.js';
+import { findCatalogMatch } from '../lib/catalogMatch.js';
+import { enriquecerAutomaticamente } from '../lib/enrichment.js';
 import { releaseStalePendingPosts } from '../lib/staleRecovery.js';
 import {
   processPost, activeOpportunityTagNames, createRun, updateRun,
-  discoveryTitleSimilarity,
+  discoveryTitleSimilarity, scrapeInstagramLeads,
 } from '../sentinel.js';
 
 // Busca os itens brutos de UM site, sem aplicar filtro nenhum ainda — cada
 // método de coleta devolve o mesmo formato: [{ titulo, link, data, resumo, texto }].
 // Sites 'listagem' (js/estatico) já vêm com a extração de IA embutida aqui,
 // porque sem ela não existe "um item por candidato" — é só uma página inteira.
-async function coletarItensBrutos(site, dias, supabase) {
-  if (site.metodo === 'reddit') {
-    // Subreddits agora vêm do banco (sentinel_reddit_subreddits, editável na
-    // tela do Sentinel igual às contas de Instagram) — fetchActiveRedditSubreddits
-    // cai pra lista fixa de redditScraper.js se a tabela estiver vazia/indisponível.
-    const subreddits = await fetchActiveRedditSubreddits(supabase);
-    return coletarReddit(subreddits); // já filtrado (scorePost) e pronto
-  }
+async function coletarItensBrutos(site, dias) {
+  // Só WordPress (REST, com RSS de reserva) ou RSS puro. Os métodos 'js'
+  // (Chromium), 'estatico' e 'reddit' foram removidos em 2026-11-28: nenhuma
+  // fonte ativa os usava (ver histórico em api/lib/scraperSources.js).
   if (site.metodo === 'wp') return coletarWp(site, dias);
   if (site.metodo === 'rss') return coletarRss(site, dias);
-  if (site.metodo === 'js') {
-    const pagina = await coletarJs(site.url);
-    return extrairCandidatosDaListagem(pagina);
-  }
-  if (site.metodo === 'estatico') {
-    const resposta = await fetch(site.url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AccessPlusBot/1.0)' }, signal: AbortSignal.timeout(30_000) });
-    if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
-    const html = await resposta.text();
-    const texto = html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 15_000);
-    const links = [...html.matchAll(/<a\b[^>]*href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi)]
-      .map((m) => { try { return { href: new URL(m[2], site.url).toString(), texto: m[3].replace(/<[^>]+>/g, ' ').trim() }; } catch { return null; } })
-      .filter(Boolean);
-    return extrairCandidatosDaListagem({ texto, links });
-  }
   throw new Error(`Método de coleta desconhecido: ${site.metodo}`);
 }
 
-// Sites 'listagem'/'reddit' já chegam pré-selecionados (a IA ou o score já
-// decidiram o que é relevante) — não faz sentido rodar o filtro de palavra-chave
-// de novo em cima disso, já que não sobrou o texto completo do post original.
-function precisaDeFiltroDeTexto(site) {
-  return site.tipo === 'feed' && site.metodo !== 'reddit';
-}
 
 const DEFAULT_MAX_CANDIDATES = 10;
 const HARD_MAX_CANDIDATES = 25; // mesmo teto que o Sentinel do Instagram usa
+// Cron diário: no máximo 10 leads pesquisados por dia (pedido de 2026-11-28:
+// não processar centenas de oportunidades fora do público).
+const CRON_MAX_RESEARCH = 10;
+// Instagram (Apify) só uma vez por semana: segunda-feira (UTC).
+const INSTAGRAM_WEEKDAY = 1;
 
 function supabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -117,7 +88,10 @@ function supabaseAdmin() {
 
 function cronAutorizado(req) {
   // Vercel Cron sends this automatically when CRON_SECRET is set on the project.
-  if (!process.env.CRON_SECRET) return true; // no secret configured yet -> don't lock yourself out
+  // Fecha por padrão (2026-11-28): com o cron diário religado, uma rota GET
+  // aberta deixaria qualquer pessoa gastar Apify/NVIDIA. Sem CRON_SECRET no
+  // Vercel, o cron não roda — configure-o em Settings → Environment Variables.
+  if (!process.env.CRON_SECRET) return false;
   return (req.headers.authorization || '') === `Bearer ${process.env.CRON_SECRET}`;
 }
 
@@ -147,10 +121,6 @@ function limitarCandidatos(body = {}) {
 // -----------------------------------------------------------------------------
 export async function coletarCandidatos(supabase, { sites, userId } = {}) {
   const nomesEscolhidos = Array.isArray(sites) && sites.length ? sites.map((n) => n.toLowerCase()) : null;
-  // Reddit é uma fonte normal na seleção, igual às outras — a UI já deixa ela
-  // marcada por padrão, então continua rodando sem esforço extra, mas dá pra
-  // desmarcar só ela (roda tudo, menos Reddit) ou deixar SÓ ela marcada
-  // (roda apenas o Reddit, sem passar pelas outras fontes).
   const sitesAtivos = FONTES.filter((s) => s.ativo && (!nomesEscolhidos || nomesEscolhidos.includes(s.nome.toLowerCase())));
   if (sitesAtivos.length === 0) {
     throw Object.assign(new Error(nomesEscolhidos ? `Nenhuma das fontes escolhidas foi encontrada ou está ativa: ${sites.join(', ')}` : 'Nenhuma fonte ativa configurada.'), { statusCode: 404 });
@@ -163,9 +133,10 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
   // (opportunities) — assim uma oportunidade que reaparece com OUTRA url (outra
   // fonte compartilhou o mesmo programa, ou voltou numa edição futura) é descartada
   // aqui na coleta, sem gastar nem um fetch de pesquisa, muito menos uma chamada de IA.
-  const [{ data: postsExistentes, error: postsError }, { data: opsExistentes, error: opsError }, { data: rejeitadosRecentes, error: rejError }] = await Promise.all([
+  const [{ data: postsExistentes, error: postsError }, { data: opsExistentes, error: opsError }, { data: descartadas }, { data: rejeitadosRecentes, error: rejError }] = await Promise.all([
     supabase.from('sentinel_posts').select('title_slug').not('title_slug', 'is', null),
     supabase.from('opportunities').select('title'),
+    supabase.from('discarded_opportunities').select('title'),
     // Só pra checagem de repetição "parecida" abaixo (ver PROVAVEL_REPETICAO_LIMIAR):
     // pega os últimos rejeitados/duplicados/falhados, título + link + motivo — não
     // precisa do `extracted` pesado, que já pode nem existir mais (ver
@@ -177,6 +148,9 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
   if (postsError) throw postsError;
   if (opsError) throw opsError;
   if (rejError) throw rejError;
+  // Catálogo + descartadas (excluídas por estarem fora do público): nenhuma
+  // das duas deve voltar como lead novo.
+  const titulosCatalogo = [...(opsExistentes || []), ...(descartadas || [])].map((r) => r.title).filter(Boolean);
   const slugsConhecidos = new Set([
     ...(postsExistentes || []).map((r) => r.title_slug).filter(Boolean),
     ...(opsExistentes || []).map((r) => slugTitulo(r.title)).filter(Boolean),
@@ -223,11 +197,11 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
     // essencial pra responder "por que essa oportunidade não apareceu?".
     const info = {
       nome: site.nome, itensBrutos: 0, novosNaFila: 0, erro: null, aviso: null,
-      descartados: { semLink: 0, filtro: 0, duplicataTitulo: 0, duplicataUrl: 0 },
+      descartados: { semLink: 0, filtro: 0, duplicataTitulo: 0, jaNoCatalogo: 0, duplicataUrl: 0, acimaDoLimite: 0 },
       provaveisRepeticoes: 0,
     };
     try {
-      const itens = await coletarItensBrutos(site, FILTROS.dias, supabase);
+      const itens = await coletarItensBrutos(site, FILTROS.dias);
       info.itensBrutos = itens.length;
       if (itens.length === 0 && FONTES_SEMPRE_ATIVAS.has(site.nome.toLowerCase())) {
         info.aviso = '0 itens brutos numa fonte normalmente ativa — pode ter quebrado.';
@@ -236,13 +210,13 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
       const candidatos = [];
       for (const item of itens) {
         if (!item.link) { info.descartados.semLink += 1; continue; }
-        if (precisaDeFiltroDeTexto(site)) {
-          const { passou } = passaFiltro(item, FILTROS);
-          if (!passou) { info.descartados.filtro += 1; continue; }
-        }
+        if (!passaFiltro(item, FILTROS).passou) { info.descartados.filtro += 1; continue; }
         const slug = slugTitulo(item.titulo);
         // já visto nesta rodada (outro feed) OU já existe na fila/histórico/catálogo
         if (slug && slugsConhecidos.has(slug)) { info.descartados.duplicataTitulo += 1; continue; }
+        // Mesmo programa com título reescrito pelo blog ("Apply Now: X 2027
+        // (Fully Funded)" vs "X 2026" no catálogo) — o slug exato acima não pega.
+        if (findCatalogMatch(item.titulo, titulosCatalogo, { mode: 'title' })) { info.descartados.jaNoCatalogo += 1; continue; }
         if (slug) slugsConhecidos.add(slug);
         const repeticao = provavelRepeticao(item.titulo);
         if (repeticao) info.provaveisRepeticoes += 1;
@@ -262,6 +236,14 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
         const { data: existente } = await supabase.from('sentinel_posts').select('id').eq('source_url', item.link).maybeSingle();
         if (!existente) novos.push(item);
         else info.descartados.duplicataUrl += 1;
+      }
+
+      // Só os melhores N por site entram na fila (ver FILTROS.maxNovosPorSite).
+      const limite = FILTROS.maxNovosPorSite || Infinity;
+      if (novos.length > limite) {
+        novos.sort((a, b) => (b._pontos || 0) - (a._pontos || 0));
+        info.descartados.acimaDoLimite += novos.length - limite;
+        novos.length = limite;
       }
 
       if (novos.length) {
@@ -468,22 +450,6 @@ export async function pesquisarCandidatos(supabase, { postIds, maxCandidates, us
 }
 
 // -----------------------------------------------------------------------------
-// DELETE — remove linhas já processadas (qualified/duplicate/rejected/failed)
-// da tabela "Já pesquisados" pra ela não crescer sem limite. NUNCA remove uma
-// linha com status "pending" (pesquisa em andamento) ou "queued" (ainda na
-// fila) — só um jeito de limpar o histórico, não de cancelar uma pesquisa.
-// -----------------------------------------------------------------------------
-export async function deletarCandidatos(supabase, { postIds } = {}) {
-  if (!Array.isArray(postIds) || postIds.length === 0) {
-    throw Object.assign(new Error('Nenhum candidato selecionado para excluir.'), { statusCode: 400 });
-  }
-  const { data: excluidos, error } = await supabase.from('sentinel_posts')
-    .delete().in('id', postIds).neq('status', 'pending').select('id');
-  if (error) throw error;
-  return { excluidos: (excluidos || []).length };
-}
-
-// -----------------------------------------------------------------------------
 // LIMPEZA — chamada a cada "Coletar" manual (a pessoa decide rodar isso, no
 // ritmo que quiser — sem cron diário automático, ver vercel.json). Só apaga
 // "lixo" que não vira catálogo: rejected/duplicate/failed com mais de 7 dias
@@ -494,6 +460,30 @@ export async function deletarCandidatos(supabase, { postIds } = {}) {
 // também nunca são tocados: são trabalho ainda não feito ou em andamento.
 // -----------------------------------------------------------------------------
 const RETENCAO_DIAS_PROCESSADOS = 7;
+
+// Limpeza diária (2026-11-28): oportunidades marcadas como fora do público
+// (qualification_status 'unqualified') e NÃO publicadas saem do catálogo. O
+// título e o link ficam em discarded_opportunities para a coleta não trazê-las
+// de volta. Publicadas (Aprovada) nunca são apagadas automaticamente — se uma
+// delas ficar 'unqualified', um humano decide.
+export async function excluirDesqualificadas(supabase) {
+  const { data: alvo, error } = await supabase.from('opportunities')
+    .select('id, title, link, qualification_reason')
+    .eq('qualification_status', 'unqualified')
+    .neq('status', 'Aprovada');
+  if (error) throw error;
+  if (!alvo?.length) return 0;
+  const { error: logError } = await supabase.from('discarded_opportunities').insert(alvo.map((o) => ({
+    opportunity_id: o.id, title: o.title || '(sem título)', link: o.link || null,
+    reason: o.qualification_reason || 'Fora do público (Sentinel).', source: 'limpeza',
+  })));
+  if (logError) throw logError;
+  const ids = alvo.map((o) => o.id);
+  await supabase.from('sentinel_posts').update({ status: 'rejected', error: 'Excluída do catálogo: fora do público.' }).in('opportunity_id', ids);
+  const { error: deleteError } = await supabase.from('opportunities').delete().in('id', ids);
+  if (deleteError) throw deleteError;
+  return ids.length;
+}
 
 // MUDANÇA IMPORTANTE (bug real, achado com dado de produção): isso costumava
 // ser um DELETE de verdade. Só que o dedup da coleta (`coletarCandidatos`
@@ -583,15 +573,16 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      // Rota do cron diário automático — DESLIGADA a pedido (removemos a
-      // entrada em vercel.json). A Vercel não chama mais isso sozinha; a
-      // pessoa agora decide manualmente quando coletar/pesquisar (tela Web),
-      // no ritmo que preferir (ex.: uma vez por semana), em vez de rodar
-      // sem supervisão todo dia. Deixamos o código aqui só como referência
-      // caso um cron seja religado no futuro — sem entrada em vercel.json,
-      // esta rota nunca é chamada automaticamente (cronAutorizado também
-      // continua exigindo o segredo do cron, então não dá pra disparar isso
-      // sem querer pela UI).
+      // Rota do cron diário (RELIGADA em 2026-11-28, ver vercel.json):
+      //   todo dia  — coleta os sites WordPress (filtro rígido + dedup no
+      //               catálogo, sem IA), pesquisa no máximo CRON_MAX_RESEARCH
+      //               leads com o modelo barato (MiniMax) e enriquece links
+      //               das aprovadas recentes;
+      //   segunda   — em vez de pesquisar, coleta o Instagram (Apify, só
+      //               enfileira); a pesquisa desses leads fica pro dia seguinte,
+      //               pra caber nos 300s da função.
+      // A revisão/aprovação diária é feita depois pelo Claude (tarefa agendada
+      // + ferramentas list_review_queue/decide_opportunity do servidor MCP).
       if (!cronAutorizado(req)) { res.status(401).json({ error: 'Não autorizado.' }); return; }
       // Limpeza automática é "best-effort": se falhar, não deve travar a coleta do dia.
       let limpezaAutomatica = 0;
@@ -599,6 +590,12 @@ export default async function handler(req, res) {
         limpezaAutomatica = await limparProcessadosAntigos(supabase);
       } catch (error) {
         console.error('Limpeza automática de sentinel_posts falhou:', error.message);
+      }
+      let desqualificadasExcluidas = 0;
+      try {
+        desqualificadasExcluidas = await excluirDesqualificadas(supabase);
+      } catch (error) {
+        console.error('Exclusão de desqualificadas falhou:', error.message);
       }
       // Destrava posts presos em "pending" por uma execução anterior que
       // morreu no meio (ver api/lib/staleRecovery.js) — também best-effort.
@@ -612,10 +609,21 @@ export default async function handler(req, res) {
       // Pesquisa automática também é "best-effort": uma falha aqui não deve
       // impedir o resto do cron (limpeza/enriquecimento) de rodar.
       let pesquisaAutomatica = { fase: 'research', processados: 0, resultados: [] };
-      try {
-        pesquisaAutomatica = await pesquisarCandidatos(supabase, { maxCandidates: HARD_MAX_CANDIDATES });
-      } catch (error) {
-        console.error('Pesquisa automática de candidatos web falhou:', error.message);
+      let instagramSemanal = null;
+      if (new Date().getUTCDay() === INSTAGRAM_WEEKDAY) {
+        try {
+          const ig = await scrapeInstagramLeads(supabase, null);
+          instagramSemanal = { contas: ig.accounts.length, enfileirados: ig.queuedPosts.length, jaNoCatalogo: ig.skippedKnownOpportunity, foraDoPublico: ig.skippedOffTarget, notaBaixa: ig.skippedLowScore };
+        } catch (error) {
+          console.error('Coleta semanal do Instagram falhou:', error.message);
+          instagramSemanal = { erro: error.message };
+        }
+      } else {
+        try {
+          pesquisaAutomatica = await pesquisarCandidatos(supabase, { maxCandidates: CRON_MAX_RESEARCH });
+        } catch (error) {
+          console.error('Pesquisa automática de candidatos falhou:', error.message);
+        }
       }
       // Enriquecimento automático também é "best-effort": nunca deve travar a
       // coleta do dia se Serper/YouTube/Reddit ou a IA falharem.
@@ -625,7 +633,7 @@ export default async function handler(req, res) {
       } catch (error) {
         console.error('Enriquecimento automático falhou:', error.message);
       }
-      res.status(200).json({ ...resultado, pesquisaAutomatica, limpezaAutomatica, enriquecimentoAutomatico, travadosLiberadosAutomatico });
+      res.status(200).json({ ...resultado, pesquisaAutomatica, instagramSemanal, limpezaAutomatica, desqualificadasExcluidas, enriquecimentoAutomatico, travadosLiberadosAutomatico });
       return;
     }
     if (req.method === 'POST') {
@@ -735,21 +743,6 @@ export default async function handler(req, res) {
           .eq('run_id', runId).eq('status', 'pending').select('id');
         if (liberarError) throw liberarError;
         res.status(200).json({ ok: true, liberados: (liberados || []).length });
-        return;
-      }
-      if (action === 'delete') {
-        const resultado = await deletarCandidatos(supabase, { postIds: req.body?.postIds });
-        res.status(200).json(resultado);
-        return;
-      }
-      if (action === 'enrich') {
-        const resultado = await buscarCandidatosDeEnriquecimento(supabase, req.body?.opportunityId);
-        res.status(200).json(resultado);
-        return;
-      }
-      if (action === 'enrich_confirm') {
-        const resultado = await confirmarEnriquecimento(supabase, req.body?.opportunityId, req.body?.resources);
-        res.status(200).json(resultado);
         return;
       }
       if (action === 'enrich_auto') {

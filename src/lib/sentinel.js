@@ -145,6 +145,8 @@ async function callSentinel(body) {
 
 export const runSentinel = ({ allQueued = false, maxCandidates = 10 } = {}) => callSentinel({ action: 'run', allQueued, maxCandidates });
 export const addManualOpportunity = (url) => callSentinel({ action: 'add', url });
+// Verificação anual barata de prazos (até 15 oportunidades por clique).
+export const checkCatalogDeadlines = (opportunityIds = []) => callSentinel({ action: 'deadline-check', opportunityIds });
 
 const chunks = (items, size) => Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, index * size + size));
 

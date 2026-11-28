@@ -15,7 +15,21 @@ const SERVER_ENV_KEYS = [
   'SENTINEL_MODEL_TIMEOUT_MS',
   'SENTINEL_ADJACENT_PAGES',
   'SENTINEL_SOURCE_CHAR_LIMIT',
+  'SENTINEL_BASE_URL',
+  'SENTINEL_API_KEY',
+  'SERPER_API_KEY',
+  'YOUTUBE_API_KEY',
+  'CRON_SECRET',
 ];
+
+// Rotas /api que o `npm run dev` serve localmente (no Vercel, cada arquivo em
+// api/ vira uma função). Antes só /api/sentinel existia aqui, e os botões de
+// coleta/pesquisa/enriquecimento davam "A rota do scraper não está disponível
+// neste servidor" no ambiente local.
+const LOCAL_API_ROUTES = {
+  '/api/sentinel': '/api/sentinel.js',
+  '/api/cron/scrape-sources': '/api/cron/scrape-sources.js',
+};
 
 async function readJsonBody(req) {
   const chunks = [];
@@ -41,11 +55,12 @@ async function readJsonBody(req) {
 
 function localSentinelApi() {
   return {
-    name: 'accessplus-local-sentinel-api',
+    name: 'accessplus-local-api',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        if ((req.url || '').split('?')[0] !== '/api/sentinel') return next();
+        const modulePath = LOCAL_API_ROUTES[(req.url || '').split('?')[0]];
+        if (!modulePath) return next();
 
         res.status = (statusCode) => {
           res.statusCode = statusCode;
@@ -60,10 +75,10 @@ function localSentinelApi() {
         try {
           req.body = await readJsonBody(req);
           // Load through Vite's module graph so edits to the local API are invalidated like frontend modules.
-          const { default: handler } = await server.environments.ssr.runner.import('/api/sentinel.js');
+          const { default: handler } = await server.environments.ssr.runner.import(modulePath);
           await handler(req, res);
         } catch (error) {
-          console.error('[vite/api/sentinel]', error);
+          console.error(`[vite${modulePath}]`, error);
           if (!res.writableEnded) {
             res.status(error.statusCode || 500).json({ error: error.message || 'Falha ao executar o Sentinel.' });
           }

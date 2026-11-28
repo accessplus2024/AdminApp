@@ -2,7 +2,7 @@
 
 Exposes the Sentinel's research and validation pipeline as an MCP server, so you can run catalog reviews from any MCP client (Claude Desktop, Claude Code, Cursor, an Ollama-based client…) **with whatever model that client uses**.
 
-The server never calls a model itself. Your client's model reads the sources and writes the dossier and the field corrections; the server does everything deterministic around it — fetching sources with provenance, checking every quote literally against the source text, the deadline / geographic-exclusion / structural-ineligibility detectors, taxonomy normalization — and saves the result as a **pending proposal**. Nothing is written to `opportunities` directly: an Admin/Editor still applies or rejects each field on the Sentinel screen, exactly like a regular review.
+The server never calls a model itself. Your client's model reads the sources and writes the dossier and the field corrections; the server does everything deterministic around it — fetching sources with provenance, checking every quote literally against the source text, the deadline / geographic-exclusion / structural-ineligibility detectors, taxonomy normalization — and saves the result as a **pending proposal**. Reviews never write to `opportunities` directly: an Admin/Editor applies or rejects each field on the Sentinel screen, exactly like a regular review. The one exception is the daily review (`decide_opportunity`, below), which can approve or reject items in *Revisar* — and only approves what passes the code checks in `mcp/reviewDecision.js`.
 
 ## Setup
 
@@ -60,6 +60,8 @@ The server never calls a model itself. Your client's model reads the sources and
 | `list_newsletters` / `get_newsletter` | Issues and their entries | no |
 | `create_newsletter_draft` / `update_newsletter_draft` | Create or edit a **draft** issue | draft only |
 | `preview_newsletter` | The beehiiv HTML, exactly as the Newsletter screen builds it | no |
+| `list_review_queue` | The *Revisar* queue, oldest first, with what blocks approval for each item | no |
+| `decide_opportunity` | Daily review: approve (only if every check passes; can fix the official link/deadline with a literal quote; triggers link enrichment), reject (with a reason) or skip | status of *Revisar* items |
 
 ### Newsletter drafts
 
@@ -96,7 +98,7 @@ Review sessions are in memory and last 1 hour.
 
 ## Running the existing pipeline on another provider (without MCP)
 
-Separately from MCP, `api/sentinel.js` and `api/lib/listingExtractor.js` now accept any OpenAI-compatible provider:
+Separately from MCP, `api/sentinel.js` accepts any OpenAI-compatible provider:
 
 ```
 SENTINEL_BASE_URL=http://localhost:11434/v1   # e.g. Ollama

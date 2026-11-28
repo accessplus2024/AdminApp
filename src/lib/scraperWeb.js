@@ -1,18 +1,15 @@
 // src/lib/scraperWeb.js
 //
-// Frontend helper for the "Web" screen. Two-phase flow, on purpose: collecting
-// (cheap, just fetch + keyword filter) is separate from researching (the
-// expensive AI + link-following step) so a human always picks what's worth the
-// spend before it happens — the AI step never runs unattended.
+// Chamadas do painel (tela Sentinel) para /api/cron/scrape-sources: coletar os
+// sites, pesquisar a fila, cancelar uma pesquisa e enriquecer links de uma
+// oportunidade. O mesmo endpoint roda sozinho uma vez por dia (cron, ver
+// vercel.json); estes botões servem para rodar fora do horário.
 import { isSupabaseConfigured, supabase } from './supabase';
-import { fetchSentinelPosts } from './sentinel';
 
 // Mantenha esta lista igual aos "nome" em api/lib/scraperSources.js — é só para
 // mostrar os botões; a fonte de verdade de qual site realmente roda é o backend.
-// Reddit foi removido como fonte de DESCOBERTA (a pedido) — continua disponível
-// só no Enriquecimento (Web.jsx), que é uma etapa separada e manual.
 export const WEB_SOURCES = [
-  'Opportunity Desk', 'Bright Scholarship', 'Opportunities for Youth', 'OYAOP',
+  'Opportunity Desk', 'Opportunities for Youth', 'OYAOP',
 ];
 
 async function chamarScraper(body) {
@@ -58,24 +55,6 @@ export const researchCandidates = async ({ postIds, maxCandidates, onRunId } = {
 // não existe mais um botão separado de "destravar pendentes" pra isso.
 export const cancelResearch = (runId) => chamarScraper({ action: 'cancel_research', runId });
 
-// Exclui candidatos já processados da tabela "Já pesquisados". O backend nunca
-// deixa apagar uma linha "pending" (pesquisa em andamento) — só serve pra
-// limpar histórico. Há também uma limpeza automática (30 dias) rodando dentro
-// do cron diário, então isso aqui é só um reforço manual.
-export const deleteCandidates = (postIds) => chamarScraper({ action: 'delete', postIds });
-
-// Fase 3 — opcional e manual, só faz sentido pra candidatos já 'qualified'
-// (já viraram uma oportunidade). Busca links extras via Serper, YouTube Data
-// API e Reddit e pede pra IA avaliar cada um — devolve a lista pra você
-// revisar, NADA é salvo ainda nesse passo.
-export const findEnrichmentCandidates = (opportunityId) => chamarScraper({ action: 'enrich', opportunityId });
-
-// Passo 2 — só depois que você escolheu (na tela) quais links de fato quer
-// adicionar. `resources` = [{ platform, title, url }, ...] dos itens marcados.
-export const confirmEnrichment = (opportunityId, resources) => chamarScraper({
-  action: 'enrich_confirm', opportunityId, resources,
-});
-
 // Versão 100% automática (sem devolver lista pra revisão humana) — chamada
 // assim que uma oportunidade é aprovada/publicada, pra já sair com os links
 // extras (vídeo, cobertura, discussão) sem esperar nenhuma janela de tempo.
@@ -84,50 +63,3 @@ export const confirmEnrichment = (opportunityId, resources) => chamarScraper({
 export const enrichApprovedOpportunityNow = (opportunityId) => chamarScraper({
   action: 'enrich_auto', opportunityId,
 });
-
-// Candidatos ainda não pesquisados, prontos pra um humano escolher.
-export async function fetchQueuedWebCandidates() {
-  const posts = await fetchSentinelPosts();
-  return posts
-    .filter((p) => p.source_type === 'web' && p.status === 'queued')
-    .map((p) => ({
-      id: p.id,
-      titulo: String(p.caption || '').split('\n')[0] || p.source_url,
-      link: p.source_url,
-      fonte: p.owner_username,
-      criadoEm: p.created_at,
-    }));
-}
-
-// Candidatos que já passaram pela pesquisa (fase 2) — ficam visíveis aqui pra
-// sempre, mesmo depois de saírem da fila, pra você ver o resultado (e o erro,
-// se falhou) sem precisar abrir o Supabase.
-const STATUS_PROCESSADO = new Set(['qualified', 'duplicate', 'rejected', 'failed']);
-
-export async function fetchProcessedWebCandidates(limit = 50) {
-  const posts = await fetchSentinelPosts();
-  return posts
-    .filter((p) => p.source_type === 'web' && STATUS_PROCESSADO.has(p.status))
-    .sort((a, b) => new Date(b.updated_at || b.processed_at || 0) - new Date(a.updated_at || a.processed_at || 0))
-    .slice(0, limit)
-    .map((p) => ({
-      id: p.id,
-      titulo: String(p.caption || '').split('\n')[0] || p.source_url,
-      link: p.source_url,
-      fonte: p.owner_username,
-      status: p.status,
-      error: p.error,
-      opportunityId: p.opportunity_id,
-      // Item 7 (2026-08-21): antes o botão "Enriquecer" aparecia pra
-      // QUALQUER oportunidade criada pelo Sentinel (row.status === 'qualified'
-      // aqui é o status do POST, "virou uma oportunidade" — não o status da
-      // oportunidade em si). Uma oportunidade recém-criada fica "Revisar"/
-      // qualification_status "pending" até alguém aprovar; enriquecer antes
-      // disso busca link extra pra algo que pode nem ser publicado, ou pode
-      // ainda mudar de nome/tema na revisão. fetchSentinelPosts já traz o
-      // join com opportunities — só faltava repassar esse dado pra tela.
-      opportunityStatus: p.opportunity?.status || null,
-      opportunityQualificationStatus: p.opportunity?.qualification_status || null,
-      atualizadoEm: p.updated_at || p.processed_at,
-    }));
-}

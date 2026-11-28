@@ -3,10 +3,20 @@ import OpenAI from 'openai';
 import { createClient } from '@supabase/supabase-js';
 import { releaseStalePendingPosts } from './lib/staleRecovery.js';
 import { modelProviderConfig } from './lib/modelProvider.js';
+import { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch } from './lib/catalogMatch.js';
+import { passaFiltro } from './lib/scraperFilters.js';
+import { FILTROS } from './lib/scraperSources.js';
 
 export const config = { maxDuration: 300 };
 
-const DEFAULT_MODELS = ['openai/gpt-oss-20b', 'z-ai/glm-5.2'];
+// A NVIDIA aposenta modelos gratuitos sem aviso no código: depois da data de
+// fim de vida, a API responde HTTP 410. openai/gpt-oss-20b saiu em 2026-11-18 e
+// z-ai/glm-5.2 em 2026-08-21 — o Sentinel inteiro parou. Em produção, prefira
+// definir SENTINEL_MODELS no Vercel; este padrão é só a rede de segurança.
+// Testado em 2026-11-28 (mesma chamada JSON do Sentinel): MiniMax M3.1 Flash
+// 2,7s, Nemotron 3 Ultra 1,5s, Step 5 Preview 8,8s. GLM 5.3 Flash e Kimi K3.1
+// Pro estouraram o tempo; Mistral Large 4 levou 84s.
+const DEFAULT_MODELS = ['minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3-ultra-550b-a55b', 'stepfun-ai/step-5-preview'];
 const CONFIGURED_MODELS = (process.env.SENTINEL_MODELS || DEFAULT_MODELS.join(','))
   .split(',')
   .map((model) => model.trim())
@@ -388,7 +398,7 @@ async function authorize(req, supabase) {
   return data.user;
 }
 
-const emptyMetrics = () => ({ modelCalls: 0, pageFetches: 0, inputTokens: 0, outputTokens: 0 });
+export const emptyMetrics = () => ({ modelCalls: 0, pageFetches: 0, inputTokens: 0, outputTokens: 0 });
 export function addMetrics(...items) {
   return items.reduce((total, item) => ({
     modelCalls: total.modelCalls + Number(item?.modelCalls || 0),
@@ -505,18 +515,9 @@ export function extractUrl(value) {
   return String(value || '').match(/https?:\/\/[^\s\)"]+/)?.[0] || null;
 }
 
+export { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch };
+
 const TRACKING_PARAMS = /^(?:utm_.+|fbclid|gclid|mc_cid|mc_eid|ref|referrer|source)$/i;
-// Palavras que aparecem em variações do MESMO título sem mudar do que se
-// trata ("Programa X" vs "X Program" vs "The X Scholarship") — tiradas antes
-// de comparar, pra não contarem como diferença real.
-const DISCOVERY_TITLE_NOISE = new Set([
-  'apply', 'application', 'applications', 'conference', 'funded', 'fully', 'now',
-  'open', 'opportunity', 'program', 'programme', 'programa', 'scholarship', 'bolsa',
-  'the', 'a', 'an', 'of', 'for', 'in', 'on', 'at', 'to', 'and', 'with', 'by', 'from',
-  'official', 'oficial', 'international', 'internacional', 'global', 'national', 'nacional',
-  'e', 'de', 'da', 'do', 'das', 'dos', 'no', 'na', 'nos', 'nas', 'um', 'uma', 'uns', 'umas',
-  'com', 'para', 'por', 'em', 'ao', 'aos',
-]);
 
 export function canonicalizeOpportunityUrl(value) {
   try {
@@ -534,12 +535,6 @@ export function canonicalizeOpportunityUrl(value) {
   }
 }
 
-export function discoveryTitleTokens(value) {
-  return String(value || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
-    .filter((token) => token && !DISCOVERY_TITLE_NOISE.has(token));
-}
 
 export function opportunityDiscoveryKey(link, title) {
   return `${canonicalizeOpportunityUrl(link)}|${discoveryTitleTokens(title).join(' ')}`;
@@ -560,13 +555,6 @@ export function registrableDomain(value) {
   }
 }
 
-export function discoveryTitleSimilarity(left, right) {
-  const a = new Set(discoveryTitleTokens(left));
-  const b = new Set(discoveryTitleTokens(right));
-  if (!a.size || !b.size) return 0;
-  const intersection = [...a].filter((token) => b.has(token)).length;
-  return intersection / Math.min(a.size, b.size);
-}
 
 // Ano da edição: NÃO decide se é duplicata — só serve pra saber se o
 // conteúdo precisa ser revalidado. "AI Civic Action Accelerator 2026" e
@@ -860,6 +848,18 @@ function compactResearchText(value, maxChars) {
   return segments.join('\n\n').slice(0, maxChars);
 }
 
+// O leitor de reserva (r.jina.ai) responde 200 mesmo quando a página pedida
+// não existe, com "Warning: Target URL returned error 404: Not Found". Antes
+// isso virava uma "fonte" e ocupava as poucas vagas de páginas adjacentes
+// (caso real, 2026-11-28: Prêmio Criativos da Escola — as vagas foram para
+// /faq e /faqs inexistentes e a página de perguntas frequentes real nunca foi
+// lida). Devolve o código de erro (4xx/5xx) ou null.
+export function readerTargetErrorStatus(raw) {
+  const match = /Target URL returned error (\d{3})/i.exec(String(raw || '').slice(0, 2000));
+  const status = match ? Number(match[1]) : null;
+  return status && status >= 400 ? status : null;
+}
+
 async function fetchReaderPage(url, { maxChars, discoverLinks, linkContext, pageFetches = 0 }) {
   const fallback = await fetch(`https://r.jina.ai/${url}`, {
     headers: { Accept: 'text/plain' },
@@ -867,6 +867,8 @@ async function fetchReaderPage(url, { maxChars, discoverLinks, linkContext, page
   });
   if (!fallback.ok) throw Object.assign(new Error(`HTTP ${fallback.status}`), { pageFetches: pageFetches + 1 });
   const raw = repairExtractedText(await fallback.text());
+  const targetStatus = readerTargetErrorStatus(raw);
+  if (targetStatus) throw Object.assign(new Error(`HTTP ${targetStatus}`), { pageFetches: pageFetches + 1 });
   return {
     url,
     text: compactResearchText(raw, maxChars),
@@ -875,7 +877,7 @@ async function fetchReaderPage(url, { maxChars, discoverLinks, linkContext, page
   };
 }
 
-async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, linkContext = {} } = {}) {
+export async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, linkContext = {} } = {}) {
   if (DOCUMENT_SOURCE_PATTERN.test(url)) {
     try {
       return await fetchReaderPage(url, { maxChars, discoverLinks, linkContext });
@@ -891,6 +893,10 @@ async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, li
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AccessPlus-Sentinel/3.0)', Accept: 'text/html,text/plain,application/pdf' },
       signal: AbortSignal.timeout(12_000),
     });
+    // Página que não existe não vale uma segunda tentativa pelo leitor.
+    if (response.status === 404 || response.status === 410) {
+      throw Object.assign(new Error(`Não foi possível ler ${url} (HTTP ${response.status}).`), { pageFetches, notFound: true });
+    }
     if (response.ok) {
       const contentType = String(response.headers.get('content-type') || '').toLowerCase();
       if (contentType.includes('application/pdf')) {
@@ -911,13 +917,26 @@ async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, li
         return { url: finalUrl, text, links, pageFetches };
       }
     }
-  } catch { /* use the text fallback */ }
+  } catch (error) {
+    if (error?.notFound) throw error;
+    /* use the text fallback */
+  }
 
   try {
     return await fetchReaderPage(url, { maxChars, discoverLinks, linkContext, pageFetches });
   } catch (error) {
     throw Object.assign(new Error(`Não foi possível ler ${url} (${String(error.message || error)}).`), { pageFetches: error.pageFetches || pageFetches });
   }
+}
+
+// Caminhos comuns de FAQ/inscrição tentados direto no mesmo domínio. Sites
+// brasileiros (.br) usam nomes em português — antes só se tentava inglês.
+const DEEP_DIVE_PATHS_EN = ['/faq', '/faqs', '/frequently-asked-questions', '/apply', '/application', '/how-to-apply'];
+const DEEP_DIVE_PATHS_PT = ['/regulamento', '/inscricoes', '/inscricao', '/perguntas-frequentes', '/como-participar', '/edital', '/faq'];
+export function deepDivePathsFor(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* invalid url */ }
+  return host.endsWith('.br') ? DEEP_DIVE_PATHS_PT : DEEP_DIVE_PATHS_EN;
 }
 
 export async function fetchResearchSources(url, opportunity = {}) {
@@ -967,8 +986,7 @@ export async function fetchResearchSources(url, opportunity = {}) {
   // de depender só de achar e pontuar esse link, tenta direto os caminhos
   // mais comuns de FAQ/inscrição no mesmo domínio — se não existir, é só um
   // 404 a mais na lista de falhas, sem custo real.
-  const deepDivePaths = ['/faq', '/faqs', '/frequently-asked-questions', '/apply', '/application', '/how-to-apply'];
-  const deepDiveGuesses = deepDivePaths
+  const deepDiveGuesses = deepDivePathsFor(primary.url)
     .map((path) => { try { return new URL(path, primary.url).href; } catch { return null; } })
     .filter(Boolean)
     .map((guessUrl) => ({ url: guessUrl, label: 'Página comum de FAQ/inscrição (tentativa direta)', score: 20 }));
@@ -1052,21 +1070,40 @@ function modelRequestOptions(model) {
   if (model.startsWith('z-ai/glm-')) {
     return { chat_template_kwargs: { enable_thinking: false, clear_thinking: true } };
   }
+  // Nemotron 3 e Step 5 também "pensam" antes de responder; com prompts longos
+  // o raciocínio gastava todo o max_tokens e a resposta vinha vazia (caso real,
+  // 2026-11-28: pesquisa por URL do Programa Bloomer).
+  if (model.startsWith('nvidia/nemotron')) {
+    return { chat_template_kwargs: { enable_thinking: false } };
+  }
+  if (model.startsWith('stepfun-ai/')) {
+    return { reasoning_effort: 'low' };
+  }
   return {};
 }
 
 function modelErrorMessage(error) {
+  if (error?.status === 410 || /\b410\b/.test(String(error?.message || ''))) {
+    return 'modelo aposentado pela NVIDIA (HTTP 410) — troque SENTINEL_MODELS no Vercel por um modelo gratuito ativo em build.nvidia.com';
+  }
   if (error?.name === 'APIConnectionTimeoutError' || /timed out|timeout/i.test(String(error?.message || error))) {
     return `Tempo limite de ${Math.round(MODEL_TIMEOUT_MS / 1000)}s excedido`;
   }
   return String(error?.message || error || 'Falha desconhecida').slice(0, 500);
 }
 
-export async function callModel(system, user, { maxTokens = 2048 } = {}) {
+export async function callModel(system, user, { maxTokens = 2048, modelOffset = 0 } = {}) {
   const attempts = [];
   let metrics = emptyMetrics();
-  for (const model of MODELS) {
+  // modelOffset gira a ordem da cadeia: numa nova tentativa por JSON inválido,
+  // começa pelo PRÓXIMO modelo em vez de pedir de novo ao mesmo que errou.
+  const offset = MODELS.length ? modelOffset % MODELS.length : 0;
+  const order = [...MODELS.slice(offset), ...MODELS.slice(0, offset)];
+  for (const model of order) {
     const startedAt = Date.now();
+    // 429 = limite de requisições do plano gratuito da NVIDIA (~40/min). Uma
+    // espera curta e uma nova tentativa no MESMO modelo costuma bastar.
+    for (let rateLimitRetry = 0; rateLimitRetry < 2; rateLimitRetry += 1) {
     try {
       const stream = await openAiClient().chat.completions.create({
         model,
@@ -1079,11 +1116,15 @@ export async function callModel(system, user, { maxTokens = 2048 } = {}) {
       });
       let content = '';
       let usage;
+      let finishReason = null;
       for await (const chunk of stream) {
         content += chunk.choices?.[0]?.delta?.content || '';
+        if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
         if (chunk.usage) usage = chunk.usage;
       }
-      if (!content.trim()) throw new Error('O modelo devolveu uma resposta vazia.');
+      if (!content.trim()) throw new Error(finishReason === 'length'
+        ? 'O modelo gastou todo o limite de tokens raciocinando e não respondeu.'
+        : 'O modelo devolveu uma resposta vazia.');
       const attempt = {
         model, status: 'succeeded', duration_ms: Date.now() - startedAt,
         input_tokens: usage?.prompt_tokens || 0, output_tokens: usage?.completion_tokens || 0,
@@ -1094,19 +1135,61 @@ export async function callModel(system, user, { maxTokens = 2048 } = {}) {
         inputTokens: attempt.input_tokens,
         outputTokens: attempt.output_tokens,
       });
-      return { content, model, attempts, metrics };
+      return { content, model, attempts, metrics, finishReason };
     } catch (error) {
+      const rateLimited = error?.status === 429 || /\b429\b/.test(String(error?.message || ''));
       attempts.push({
         model, status: 'failed', duration_ms: Date.now() - startedAt,
         error: modelErrorMessage(error),
       });
       metrics = addMetrics(metrics, { modelCalls: 1 });
+      if (rateLimited && rateLimitRetry === 0) { await new Promise((resolve) => setTimeout(resolve, 8000)); continue; }
+      break;
+    }
     }
   }
   const error = new Error(`Todos os modelos falharam: ${attempts.map((attempt) => `${attempt.model} (${attempt.error})`).join('; ')}`);
   error.metrics = metrics;
   error.modelAttempts = attempts;
   throw error;
+}
+
+// Os modelos copiam citações literais das fontes para dentro do JSON e às vezes
+// não escapam as aspas: ["Ser aluno do "ensino médio"", ...] quebra o parse com
+// "Expected ',' or ']' after array element" — a falha mais comum do Sentinel
+// (27 leads em 2026-11). Dentro de uma string, uma aspa só fecha a string se o
+// próximo caractere útil for , : } ] ou o fim; senão é aspa do texto e é escapada.
+// Quebras de linha cruas dentro de string também são escapadas.
+export function escapeStrayQuotes(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (!inString) {
+      if (char === '"') inString = true;
+      out += char;
+      continue;
+    }
+    if (escaped) { escaped = false; out += char; continue; }
+    if (char === '\\') { escaped = true; out += char; continue; }
+    if (char === '"') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      const next = text[j];
+      if (next === undefined || next === ',' || next === ':' || next === '}' || next === ']') {
+        inString = false;
+        out += char;
+      } else {
+        out += '\\"';
+      }
+      continue;
+    }
+    if (char === '\n') { out += '\\n'; continue; }
+    if (char === '\r') continue;
+    out += char;
+  }
+  return out;
 }
 
 export function parseJsonObject(raw) {
@@ -1117,7 +1200,7 @@ export function parseJsonObject(raw) {
   try {
     return JSON.parse(match?.[0] || rawText.slice(objectStart));
   } catch (originalError) {
-    let candidate = rawText.slice(objectStart).replace(/```(?:json)?|```/gi, '').trim();
+    let candidate = escapeStrayQuotes(rawText.slice(objectStart).replace(/```(?:json)?|```/gi, '').trim());
     const stack = [];
     let inString = false;
     let escaped = false;
@@ -1140,17 +1223,18 @@ export function parseJsonObject(raw) {
   }
 }
 
-async function callStructuredModel(system, user, options = {}) {
+export async function callStructuredModel(system, user, options = {}) {
   let metrics = emptyMetrics();
   const attempts = [];
   let lastError;
+  let maxTokens = options.maxTokens || 2048;
   for (let round = 0; round < 3; round += 1) {
     const retryInstruction = round === 0
       ? ''
       : round === 1
         ? '\n\nA resposta anterior não era JSON válido. Refaça a resposta completa, feche todos os arrays e objetos e devolva somente JSON cru.'
         : '\n\nA resposta continuou inválida. Responda novamente com JSON cru, compacto e sintaticamente válido. Não use markdown nem texto fora do objeto.';
-    const response = await callModel(system, `${user}${retryInstruction}`, options);
+    const response = await callModel(system, `${user}${retryInstruction}`, { ...options, maxTokens, modelOffset: round });
     metrics = addMetrics(metrics, response.metrics);
     try {
       return {
@@ -1161,6 +1245,8 @@ async function callStructuredModel(system, user, options = {}) {
       };
     } catch (error) {
       lastError = error;
+      // Resposta cortada pelo limite de tokens: a próxima tentativa ganha 50% a mais.
+      if (response.finishReason === 'length') maxTokens = Math.min(Math.ceil(maxTokens * 1.5), 8192);
       attempts.push(...response.attempts.map((attempt) => ({
         ...attempt,
         status: 'invalid_json',
@@ -1691,10 +1777,15 @@ export async function scrapeInstagramLeads(supabase, runId) {
   // chamada extra de rede além da leitura de `title` já feita abaixo.
   const { data: opsExistentes, error: opsError } = await supabase.from('opportunities').select('title').not('title', 'is', null);
   if (opsError) throw opsError;
-  const titulosConhecidos = (opsExistentes || []).map((row) => row.title).filter(Boolean);
+  // Descartadas (excluídas por estarem fora do público) também não voltam.
+  const { data: descartadas } = await supabase.from('discarded_opportunities').select('title');
+  const titulosConhecidos = [...(opsExistentes || []), ...(descartadas || [])].map((row) => row.title).filter(Boolean);
   const jaEstaNoCatalogo = (caption, tituloJaAceitoNestaRodada) => {
-    const candidatos = [...titulosConhecidos, ...tituloJaAceitoNestaRodada];
-    return candidatos.some((titulo) => {
+    // Catálogo: findCatalogMatch ignora o ano da edição e aceita títulos de
+    // 3 tokens (antes eram 4 e o ano contava, então "Japan Youth Summit 2027"
+    // não batia com "Japan Youth Summit 2026" e entrou 10 vezes).
+    if (findCatalogMatch(caption, titulosConhecidos, { mode: 'caption' })) return true;
+    return tituloJaAceitoNestaRodada.some((titulo) => {
       const tokens = discoveryTitleTokens(titulo);
       return tokens.length >= 4 && discoveryTitleSimilarity(titulo, caption) === 1;
     });
@@ -1703,9 +1794,15 @@ export async function scrapeInstagramLeads(supabase, runId) {
   const tituloJaAceitoNestaRodada = [];
   let skippedKnownOpportunity = 0;
   let skippedLowScore = 0;
+  let skippedOffTarget = 0;
   const scored = [];
   for (const post of fresh) {
     if (jaEstaNoCatalogo(post.caption, tituloJaAceitoNestaRodada)) { skippedKnownOpportunity += 1; continue; }
+    // Mesmo filtro de público dos sites (ensino médio / gap year / graduação,
+    // sem pós nem profissional, com algum sinal de custo zero ou bolsa). Antes
+    // o Instagram só tinha a pontuação, e a fila chegou a 185 leads quase todos
+    // fora do público (2026-11-28).
+    if (!passaFiltro({ texto: post.caption }, FILTROS).passou) { skippedOffTarget += 1; continue; }
     const score = scorePost(post);
     if (score < MIN_DISCOVERY_SCORE) { skippedLowScore += 1; continue; }
     tituloJaAceitoNestaRodada.push(post.caption);
@@ -1722,7 +1819,7 @@ export async function scrapeInstagramLeads(supabase, runId) {
     })));
     if (error) throw error;
   }
-  return { accounts, posts, fresh, queuedPosts: scored, skippedKnownOpportunity, skippedLowScore };
+  return { accounts, posts, fresh, queuedPosts: scored, skippedKnownOpportunity, skippedLowScore, skippedOffTarget };
 }
 
 async function runDiscovery(supabase, maxCandidates, runId) {
@@ -1946,7 +2043,7 @@ REGRAS:
 - Registre lacunas e conflitos explicitamente; não invente respostas.
 - A única regra de qualificação é: existe uma interseção não vazia entre quem pode participar e jovens brasileiros. Basta que ao menos um grupo de jovens brasileiros seja elegível; a oportunidade não precisa atender a todos os jovens do Brasil.
 - Restrições de estado, cidade, escola, rede de ensino, série, idade ou outra característica não desqualificam a oportunidade quando o grupo resultante ainda contém jovens brasileiros. Por exemplo, estudantes de escolas cearenses do 8º ano ao 3º ano do ensino médio qualificam.
-- Use qualification.verdict "qualified" com citação literal que, isoladamente ou em conjunto, comprove a elegibilidade de algum grupo jovem e seu alcance ao Brasil ou a uma localidade brasileira. Se esses fatos estiverem em trechos diferentes, inclua ambos em qualification.evidence. Use "unqualified" quando a fonte mais confiável excluir todos os jovens brasileiros, quando nenhum jovem puder participar, OU quando a fonte mais confiável mostrar que o programa é operado por/para um país ou região específica sem qualquer menção a alcance internacional — por exemplo: nome da organização é um capítulo nacional específico (ex.: "FAWE Ghana", "Cruz Vermelha Portuguesa"), a inscrição exige comparecer pessoalmente a um escritório em outro país, os "parceiros"/instituições de destino são descritos como locais/nacionais, ou o texto trata implicitamente o público como cidadãos de um único país (sem nunca mencionar critério de nacionalidade justamente porque é óbvio pelo contexto que só se aplica a esse país). Nesses casos, mesmo sem uma frase explícita de exclusão, o padrão do programa (escopo nacional único, zero sinal de alcance internacional em nenhuma fonte) já é evidência suficiente de exclusão — não deixe como "uncertain" só porque falta uma frase literal dizendo "apenas cidadãos de X". Use "uncertain" quando faltar prova, houver conflito não resolvido, ou o programa genuinamente não deixar claro se tem escopo nacional ou internacional. Além da exclusão geográfica, use "unqualified" quando a fonte mostrar que a oportunidade não é, em sua natureza, uma bolsa/programa para estudante — mesmo sem nenhuma restrição de país. Casos reais que passaram batido por não terem frase de exclusão geográfica: (1) vaga remunerada pra profissional já formado ou pesquisador (ex.: "now accepting applications from students, researchers, and professionals" com "Competitive salary of $78,000–$190,000+" — isso é emprego, não bolsa de estudos, mesmo citando "students" de passagem); (2) contratação de consultoria/prestação de serviço (ex.: "seeks an experienced consultant or consultancy team", termo de referência, RFP) — não é uma oportunidade pra jovem se candidatar como estudante; (3) exige mestrado/doutorado/pós-graduação como pré-requisito (ex.: "for students who wish to pursue a Master's or PhD") — mais alto que qualquer nível do catálogo (o nível mais avançado aceito é Faculdade, que cobre graduação em andamento ou já concluída, nunca pós-graduação); (4) elegibilidade é só de instituições/organizações (universidade, ONG, empresa), não de pessoas físicas (ex.: "Open to public or private institution — University, Government body, N.G.O., Foundation, Research Institute, startup"), mesmo que o texto diga "aberto a qualquer país do mundo" — alcance internacional não importa se quem se candidata é a instituição, não o jovem. Nesses quatro casos, marque "unqualified" com a citação literal do trecho que mostra a natureza profissional/pós-graduação/institucional, mesmo sem nenhuma menção a nacionalidade. Trate também como "unqualified" (mesmo padrão do capítulo nacional específico) quando a MISSÃO do programa é sobre um único país que não é o Brasil, mesmo que o nome da organização não deixe isso óbvio — ex.: "iniciativa que visa apoiar jovens inovadores... soluções para a transição verde do Quênia" é tão restrito quanto "só para cidadãos do Quênia", porque o objeto do programa inteiro é um país específico. Da mesma forma, "estar matriculado numa universidade americana/dos EUA" (ex.: "enrolled in or transferring to an accredited four-year U.S. or U.S.-style institution") é uma exclusão geográfica real mesmo quando a fonte disser explicitamente que não há restrição de cidadania (caso real: Girls Who Invest — "we do not limit or exclude applications according to citizenship status" MAS exige matrícula numa instituição dos EUA) — o que importa é onde o candidato já estuda, não a nacionalidade dele; um estudante brasileiro numa universidade brasileira não atende isso mesmo sendo bem-vindo quanto à cidadania. Cuidado para não superaplicar essa lógica geográfica: quando a fonte descreve um foco regional (prioridade ou convite dirigido a uma região) MAS também contém uma frase explícita dizendo que candidatos de outros países/regiões também podem se inscrever, isso NÃO é uma exclusão — marque "qualified", citando as duas partes juntas em evidence. Caso real (2026-08-21, UNITAR Women's Leadership): a fonte dizia "UNITAR invites women and others, aged 18 and above, living in or from Pacific Island countries and territories or Asia to apply", o que sozinho pareceria uma exclusão regional, mas a MESMA página também dizia "Applicants from other countries are also welcome" — combinando as duas citações em evidence, isso qualifica jovens brasileiros normalmente (marque "qualified", não "unqualified" nem "uncertain"). A diferença para os casos de exclusão geográfica acima é que ali a fonte NUNCA menciona abertura a outros países/regiões; aqui ela menciona explicitamente.
+- Use qualification.verdict "qualified" com citação literal que, isoladamente ou em conjunto, comprove a elegibilidade de algum grupo jovem e seu alcance ao Brasil ou a uma localidade brasileira. Programas NACIONAIS brasileiros são público-alvo: quando a fonte é o site de uma organização brasileira (domínio .br) e o programa é para estudantes/jovens, o alcance ao Brasil já está comprovado pelo próprio site — marque "qualified" citando o trecho que mostra o público (ex.: "ao longo dos três anos do ensino médio"), mesmo que a página nunca escreva "Brasil". As regras abaixo sobre programa de um único país valem para países que NÃO são o Brasil. Se esses fatos estiverem em trechos diferentes, inclua ambos em qualification.evidence. Use "unqualified" quando a fonte mais confiável excluir todos os jovens brasileiros, quando nenhum jovem puder participar, OU quando a fonte mais confiável mostrar que o programa é operado por/para um país ou região específica sem qualquer menção a alcance internacional — por exemplo: nome da organização é um capítulo nacional específico (ex.: "FAWE Ghana", "Cruz Vermelha Portuguesa"), a inscrição exige comparecer pessoalmente a um escritório em outro país, os "parceiros"/instituições de destino são descritos como locais/nacionais, ou o texto trata implicitamente o público como cidadãos de um único país (sem nunca mencionar critério de nacionalidade justamente porque é óbvio pelo contexto que só se aplica a esse país). Nesses casos, mesmo sem uma frase explícita de exclusão, o padrão do programa (escopo nacional único, zero sinal de alcance internacional em nenhuma fonte) já é evidência suficiente de exclusão — não deixe como "uncertain" só porque falta uma frase literal dizendo "apenas cidadãos de X". Use "uncertain" quando faltar prova, houver conflito não resolvido, ou o programa genuinamente não deixar claro se tem escopo nacional ou internacional. Além da exclusão geográfica, use "unqualified" quando a fonte mostrar que a oportunidade não é, em sua natureza, uma bolsa/programa para estudante — mesmo sem nenhuma restrição de país. Casos reais que passaram batido por não terem frase de exclusão geográfica: (1) vaga remunerada pra profissional já formado ou pesquisador (ex.: "now accepting applications from students, researchers, and professionals" com "Competitive salary of $78,000–$190,000+" — isso é emprego, não bolsa de estudos, mesmo citando "students" de passagem); (2) contratação de consultoria/prestação de serviço (ex.: "seeks an experienced consultant or consultancy team", termo de referência, RFP) — não é uma oportunidade pra jovem se candidatar como estudante; (3) exige mestrado/doutorado/pós-graduação como pré-requisito (ex.: "for students who wish to pursue a Master's or PhD") — mais alto que qualquer nível do catálogo (o nível mais avançado aceito é Faculdade, que cobre graduação em andamento ou já concluída, nunca pós-graduação); (4) elegibilidade é só de instituições/organizações (universidade, ONG, empresa), não de pessoas físicas (ex.: "Open to public or private institution — University, Government body, N.G.O., Foundation, Research Institute, startup"), mesmo que o texto diga "aberto a qualquer país do mundo" — alcance internacional não importa se quem se candidata é a instituição, não o jovem. Nesses quatro casos, marque "unqualified" com a citação literal do trecho que mostra a natureza profissional/pós-graduação/institucional, mesmo sem nenhuma menção a nacionalidade. Trate também como "unqualified" (mesmo padrão do capítulo nacional específico) quando a MISSÃO do programa é sobre um único país que não é o Brasil, mesmo que o nome da organização não deixe isso óbvio — ex.: "iniciativa que visa apoiar jovens inovadores... soluções para a transição verde do Quênia" é tão restrito quanto "só para cidadãos do Quênia", porque o objeto do programa inteiro é um país específico. Da mesma forma, "estar matriculado numa universidade americana/dos EUA" (ex.: "enrolled in or transferring to an accredited four-year U.S. or U.S.-style institution") é uma exclusão geográfica real mesmo quando a fonte disser explicitamente que não há restrição de cidadania (caso real: Girls Who Invest — "we do not limit or exclude applications according to citizenship status" MAS exige matrícula numa instituição dos EUA) — o que importa é onde o candidato já estuda, não a nacionalidade dele; um estudante brasileiro numa universidade brasileira não atende isso mesmo sendo bem-vindo quanto à cidadania. Cuidado para não superaplicar essa lógica geográfica: quando a fonte descreve um foco regional (prioridade ou convite dirigido a uma região) MAS também contém uma frase explícita dizendo que candidatos de outros países/regiões também podem se inscrever, isso NÃO é uma exclusão — marque "qualified", citando as duas partes juntas em evidence. Caso real (2026-08-21, UNITAR Women's Leadership): a fonte dizia "UNITAR invites women and others, aged 18 and above, living in or from Pacific Island countries and territories or Asia to apply", o que sozinho pareceria uma exclusão regional, mas a MESMA página também dizia "Applicants from other countries are also welcome" — combinando as duas citações em evidence, isso qualifica jovens brasileiros normalmente (marque "qualified", não "unqualified" nem "uncertain"). A diferença para os casos de exclusão geográfica acima é que ali a fonte NUNCA menciona abertura a outros países/regiões; aqui ela menciona explicitamente.
 - Escreva qualification.reason em português brasileiro, mesmo quando as fontes estiverem em outro idioma.
 
 PLANO DE PESQUISA:
@@ -1999,6 +2096,10 @@ export function normalizeResearchBrief(rawBrief, sources, plan = []) {
   };
 }
 
+export function isBrazilianSite(url) {
+  try { return new URL(String(url || '')).hostname.toLowerCase().endsWith('.br'); } catch { return false; }
+}
+
 export function normalizeQualification(rawQualification, sources = []) {
   const requested = String(rawQualification?.verdict || '').toLowerCase();
   const rawEvidence = Array.isArray(rawQualification?.evidence) ? rawQualification.evidence : [];
@@ -2045,11 +2146,18 @@ export function normalizeQualification(rawQualification, sources = []) {
   // o genérico "as citações não comprovam...", que contradiz o fato de haver
   // citação real provando alcance. Guarda esse caso específico (reach OK, só
   // falta o sinal de público jovem) pra dar um motivo mais preciso abaixo.
-  const reachConfirmedButYouthUnclear = (BRAZIL_REACH_PATTERN.test(combined) || BRAZIL_LOCAL_REACH_PATTERN.test(combined))
+  // Programa NACIONAL brasileiro: a página de uma organização brasileira (.br)
+  // quase nunca escreve "aberto a brasileiros" — é óbvio pelo contexto. Caso
+  // real (2026-11-28): Programa Bloomer (institutoblooma.org.br), para meninas
+  // do ensino médio, com bolsa em R$, nunca diz "Brasil" na página. Uma citação
+  // validada vinda de um site .br conta como alcance ao Brasil.
+  const brazilianSiteEvidence = evidence.some((item) => isBrazilianSite(item.source_url));
+  const hasBrazilReach = BRAZIL_REACH_PATTERN.test(combined) || BRAZIL_LOCAL_REACH_PATTERN.test(combined) || brazilianSiteEvidence;
+  const reachConfirmedButYouthUnclear = hasBrazilReach
     && !YOUTH_PARTICIPATION_PATTERN.test(combined)
     && !BRAZIL_EXCLUSION_PATTERN.test(combined)
     && !PARTICIPATION_EXCLUSION_PATTERN.test(combined);
-  if (verdict === 'qualified' && !((BRAZIL_REACH_PATTERN.test(combined) || BRAZIL_LOCAL_REACH_PATTERN.test(combined))
+  if (verdict === 'qualified' && !(hasBrazilReach
     && YOUTH_PARTICIPATION_PATTERN.test(combined)
     && !BRAZIL_EXCLUSION_PATTERN.test(combined)
     && !PARTICIPATION_EXCLUSION_PATTERN.test(combined))) verdict = 'uncertain';
@@ -2394,7 +2502,7 @@ function normalizedText(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-function comparableEvidenceText(value) {
+export function comparableEvidenceText(value) {
   return normalizedText(decodeHtmlEntities(value)).replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
@@ -2505,7 +2613,9 @@ const REGISTRATION_RANGE_PATTERN = /\binscri(?:cao|coes)\b[^.!?;]{0,35}?(\d{1,2}
 const REGISTRATION_WRITTEN_RANGE_PATTERN = new RegExp(`\\b(?:periodo\\s+(?:para|de)\\s+)?inscri(?:cao|coes)\\b[^.!?;]{0,140}?\\bde\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:de\\s+)?(${MONTH_PATTERN})\\s*(?:de|,)?\\s*(20\\d{2})?\\s*(?:a|ate|ao|[-\\u2013\\u2014])\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:de\\s+)?(${MONTH_PATTERN})\\s*(?:de|,)?\\s*(20\\d{2})?\\b`, 'g');
 const REVERSED_REGISTRATION_RANGE_PATTERN = /(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](20\d{2}))?\s*(?:a|ate|ao|[-\u2013\u2014])\s*(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](20\d{2}))?[^.!?;]{0,180}\b(?:periodo[^.!?;]{0,120})?inscri(?:cao|coes)\b/g;
 const DATE_BEFORE_DEADLINE_LABEL_PATTERN = /(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](20\d{2}))?\s*(?:[-\u2013\u2014:]\s*)?(?:(?:termino|encerramento|fim|prazo final)[^.!?;]{0,55}inscri(?:cao|coes)|(?:application|registration)\s+deadline)\b/g;
-const CLOSED_APPLICATION_PATTERN = /\b(?:applications?|registration|submissions?|inscri(?:ção|ções|cao|coes))\b[^.!?]{0,100}\b(?:closed|encerrad[ao]s?|finalizad[ao]s?|no longer\s+(?:open|accepted))\b/i;
+// "já acabaram"/"encerraram"/"have ended" também (caso real, 2026-11-28:
+// Programa Bloomer — "A inscrições do Processo Seletivo 2027 já acabaram").
+const CLOSED_APPLICATION_PATTERN = /\b(?:applications?|registration|submissions?|inscri(?:ção|ções|cao|coes))\b[^.!?]{0,100}\b(?:closed|ended|encerrad[ao]s?|finalizad[ao]s?|acabaram|encerraram|terminaram|no longer\s+(?:open|accepted))\b/i;
 
 function sourceDeadlineWindows(source) {
   const text = String(source?.text || '');
@@ -3430,6 +3540,17 @@ export default async function handler(req, res) {
       const result = await addManual(supabase, String(req.body?.url || '').trim(), run.id);
       await finalizeRun(supabase, run.id, { processed: 1, succeeded: result.status === 'failed' ? 0 : 1, failed: result.status === 'failed' ? 1 : 0 }, result.metrics);
       return res.status(200).json({ ...result, runId: run.id });
+    }
+    if (action === 'deadline-check') {
+      // Verificação anual barata de prazos (api/lib/deadlineCheck.js). Import
+      // dinâmico: o módulo importa este arquivo, então não pode ser estático.
+      const { runDeadlineCheck, MAX_PER_RUN } = await import('./lib/deadlineCheck.js');
+      const ids = [...new Set((req.body?.opportunityIds || []).map(Number).filter(Number.isFinite))].slice(0, MAX_PER_RUN);
+      run = await createRun(supabase, user, 'deadline_check', ids.length || MAX_PER_RUN, ids.length ? { selected_ids: ids } : {});
+      const outcome = await runDeadlineCheck(supabase, { runId: run.id, userId: user.id, opportunityIds: ids.length ? ids : null });
+      const failed = (outcome.counts.failed || 0) + (outcome.counts.fetch_failed || 0);
+      await finalizeRun(supabase, run.id, { processed: outcome.checked, succeeded: outcome.checked - failed, failed }, outcome.metrics);
+      return res.status(200).json({ ...outcome, runId: run.id });
     }
     if (action === 'review-start') {
       const ids = [...new Set((req.body?.opportunityIds || []).map(Number).filter(Number.isFinite))];

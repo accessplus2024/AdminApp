@@ -40,13 +40,53 @@ const youthOk = passaFiltro({
   texto: 'A free gap year program for young people aged 18-19, open to all nationalities, fully funded.',
 }, FILTROS);
 assert.equal(youthOk.passou, true, `gap year deveria passar: ${youthOk.motivo}`);
+// Regra rígida (2026-11-28): "youth"/"young" sozinhos NÃO bastam — mesmo sem
+// marcador adulto. Antes isso passava e enchia a fila de programas 18-35.
+const youthSemSinalForte = passaFiltro({
+  texto: 'Fully funded youth leadership summit for young changemakers, open to all nationalities.',
+}, FILTROS);
+assert.equal(youthSemSinalForte.passou, false, 'youth sem sinal claro de ensino médio não deve passar');
+
+// ...mas com sinal claro de ensino médio, passa.
+const youthComSinalForte = passaFiltro({
+  texto: 'Fully funded youth leadership summit for high school students, open to all nationalities.',
+}, FILTROS);
+assert.equal(youthComSinalForte.passou, true, `deveria passar: ${youthComSinalForte.motivo}`);
+
+// Financeiro sem termos ambíguos: bolsa para ORGANIZAÇÕES ("grant") e "funded by"
+// não contam mais como sinal de que é grátis para o aluno.
+// "grant" volta a contar (caso real: Rising Explorer Grant) — bolsa para
+// organização cai pelo nível, não pelo financeiro.
+const risingExplorer = passaFiltro({ texto: 'Rising Explorer Grant 2027: Are you a high school or undergraduate student with a research idea? Win up to $2,000.' }, FILTROS);
+assert.equal(risingExplorer.passou, true, `grant para estudantes deveria passar: ${risingExplorer.motivo}`);
+const grantOrg = passaFiltro({ texto: 'Grant opportunity for Canadian charities and qualified donees, up to $50,000.' }, FILTROS);
+assert.equal(grantOrg.passou, false, 'grant para organizações continua fora (sem público estudantil)');
+const intl = passaFiltro({ texto: 'Lester B. Pearson International Scholarship, the most prestigious award for international students. Fully funded.' }, FILTROS);
+assert.equal(intl.passou, true, `"international students" deveria contar como nível: ${intl.motivo}`);
+const feeWaiver = passaFiltro({ texto: 'Summer camp for high school students with a fee waiver available.' }, FILTROS);
+assert.equal(feeWaiver.passou, true, `"fee waiver" deveria contar: ${feeWaiver.motivo}`);
+
+// Graduação (qualquer ano) é público-alvo desde 2026-11-28; pós e profissional não.
+const graduacao = passaFiltro({ texto: 'Fully funded summer research internship for undergraduate students from any country.' }, FILTROS);
+assert.equal(graduacao.passou, true, `graduação deveria passar: ${graduacao.motivo}`);
+const mestrado = passaFiltro({ texto: "Fully funded master's scholarship for international students." }, FILTROS);
+assert.equal(mestrado.passou, false, 'mestrado continua fora');
+const profissional = passaFiltro({ texto: 'Young Professionals Programme, fully funded, for undergraduate degree holders.' }, FILTROS);
+assert.equal(profissional.passou, false, 'programa para jovens profissionais continua fora');
+
+// Teto da fila e fonte desligada
+assert.equal(FILTROS.maxNovosPorSite, 10);
 console.log('ok: passaFiltro');
 
-// slugTitulo: mesma oportunidade com nomes ligeiramente diferentes -> mesmo slug
+// slugTitulo: mesma oportunidade escrita com artigo/pontuação/ordem diferentes
+// -> mesmo slug. O ano e siglas CONTAM de propósito (ver SLUG_STOP em
+// scraperFilters.js: a mesma olimpíada em 2025 e 2026 não pode virar o mesmo
+// slug); títulos reescritos de outro jeito são pegos por catalogMatch.js.
 assert.equal(
   slugTitulo('The Global Youth Leadership Summit 2026'),
-  slugTitulo('Global Youth Leadership Summit (GYLS)'),
+  slugTitulo('Global Youth Leadership Summit, 2026'),
 );
+assert.notEqual(slugTitulo('Math Olympiad 2025'), slugTitulo('Math Olympiad 2026'));
 assert.notEqual(slugTitulo('Ocean Science Bowl'), slugTitulo('Math Olympiad'));
 console.log('ok: slugTitulo groups equivalent titles');
 

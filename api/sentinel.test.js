@@ -9,7 +9,7 @@ import {
   normalizeDeadlineOutput, normalizeDiscoveryResult, normalizeEligibilityForCatalog,
   normalizeKeywordTags, normalizeLineList, normalizeLocationForCatalog, normalizeQualification,
   normalizeResearchBrief, qualificationAtomicSelection, qualificationCatalogPatch, researchBriefPrompt, researchOpportunityDossier,
-  opportunityDiscoveryKey, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
+  deepDivePathsFor, escapeStrayQuotes, opportunityDiscoveryKey, readerTargetErrorStatus, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
   vagueDeadlineChange,
 } from './sentinel';
 
@@ -73,6 +73,24 @@ describe('Sentinel catalog evidence validation', () => {
     expect(discoveryPrompt(false)).not.toContain('apoio financeiro substancial');
     expect(catalogReviewPrompt({})).not.toContain('audience');
     expect(discoveryPrompt(false)).not.toContain('audience');
+  });
+
+  test('programa nacional brasileiro (site .br) qualifica sem a palavra "Brasil" (caso real: Programa Bloomer)', () => {
+    const sources = [{
+      url: 'https://www.institutoblooma.org.br/bloomer',
+      text: 'O Programa Bloomer é um ecossistema vivo - criado para transformar potencial em trajetórias reais ao longo dos três anos do ensino médio. Bolsa de R$ 5000.',
+      trust: { trust_rank: 3 },
+    }];
+    expect(normalizeQualification({
+      verdict: 'qualified', reason: 'Programa para meninas do ensino médio.',
+      evidence: [{ quote: 'transformar potencial em trajetórias reais ao longo dos três anos do ensino médio', source_url: sources[0].url }],
+    }, sources)).toMatchObject({ verdict: 'qualified' });
+    // o mesmo texto num site de fora do Brasil continua exigindo prova de alcance
+    const foreign = [{ ...sources[0], url: 'https://example.org/program' }];
+    expect(normalizeQualification({
+      verdict: 'qualified', reason: 'x',
+      evidence: [{ quote: 'transformar potencial em trajetórias reais ao longo dos três anos do ensino médio', source_url: foreign[0].url }],
+    }, foreign)).toMatchObject({ verdict: 'uncertain' });
   });
 
   test('valida literalmente o alcance a jovens brasileiros', () => {
@@ -231,6 +249,30 @@ describe('Sentinel catalog evidence validation', () => {
     expect(parseJsonObject('{"updates":{"description":"texto interrompido')).toEqual({
       updates: { description: 'texto interrompido' },
     });
+  });
+
+  test('repara aspas não escapadas copiadas das fontes (caso real, 27 falhas em 2026-11)', () => {
+    expect(parseJsonObject('{"updates":{"eligibility":["Ser aluno do "ensino médio"","Morar no Brasil"]}}')).toEqual({
+      updates: { eligibility: ['Ser aluno do "ensino médio"', 'Morar no Brasil'] },
+    });
+    expect(parseJsonObject('{"evidence":{"deadline":{"quote":"Applications "close" on May 1, 2027.","kind":"application_deadline"}}}')).toEqual({
+      evidence: { deadline: { quote: 'Applications "close" on May 1, 2027.', kind: 'application_deadline' } },
+    });
+    // quebra de linha crua dentro da string
+    expect(parseJsonObject('{"description":"Linha 1\nLinha 2"}')).toEqual({ description: 'Linha 1\nLinha 2' });
+    // JSON já válido não muda
+    expect(escapeStrayQuotes('{"a":"b \\"c\\" d","e":[1,2]}')).toBe('{"a":"b \\"c\\" d","e":[1,2]}');
+  });
+
+  test('página de erro do leitor não conta como fonte (caso real: Criativos da Escola, 2026-11-28)', () => {
+    expect(readerTargetErrorStatus('Title: Not found\n\nURL Source: https://x.br/faq\n\nWarning: Target URL returned error 404: Not Found\n')).toBe(404);
+    expect(readerTargetErrorStatus('Title: Home\n\nMarkdown Content:\nInscrições abertas até 10 de março.')).toBeNull();
+  });
+
+  test('tenta caminhos em português em sites .br', () => {
+    expect(deepDivePathsFor('https://premio.criativosdaescola.com.br')).toContain('/perguntas-frequentes');
+    expect(deepDivePathsFor('https://premio.criativosdaescola.com.br')).toContain('/regulamento');
+    expect(deepDivePathsFor('https://www.technovation.org/accelerator-pipeline')).toContain('/how-to-apply');
   });
 
   test('normaliza marcadores sem alterar o conteúdo dos itens', () => {

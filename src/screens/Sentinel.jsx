@@ -7,7 +7,7 @@ import { Ic } from '../lib/icons';
 import { buildCitationUrl } from '../lib/citationUrl';
 import { formatElapsedDuration } from '../lib/sentinelTime';
 import { availabilityVariant, OPPORTUNITY_AVAILABILITY, opportunityAvailability } from '../lib/opportunityAvailability';
-import {
+import { checkCatalogDeadlines,
   addManualOpportunity, applyResearchProposal, dismissSentinelPost, fetchResearchRun, fetchResearchRuns,
   fetchSentinelPostCounts, fetchSentinelPosts,
   PROPOSAL_STATUS, RESEARCH_RUN_STATUS, rejectResearchProposal, researchCatalogOpportunities,
@@ -20,7 +20,7 @@ import {
 import {
   addInstagramAccount, fetchInstagramAccounts, removeInstagramAccount, setInstagramAccountActive,
 } from '../lib/instagramAccounts';
-import { deleteOpportunity, updateOpportunity } from '../lib/opportunities';
+import { discardOpportunity, updateOpportunity } from '../lib/opportunities';
 
 const FIELD_LABELS = {
   title: 'Título', description: 'Descrição', link: 'Link', deadline: 'Prazo', areas: 'Áreas',
@@ -32,11 +32,22 @@ const FIELD_LABELS = {
 const RUN_TYPES = {
   discovery: 'Descoberta no Instagram', manual: 'Pesquisa por URL', catalog_review: 'Revisão do catálogo',
   enrichment: 'Enriquecimento de links', web_research: 'Pesquisa de candidatos (sites)',
+  deadline_check: 'Verificação de prazos',
+};
+const DEADLINE_RESULT_LABELS = {
+  deadline: 'prazo atualizado', rolling: 'inscrições contínuas', closed: 'marcada como inscrições encerradas',
+  proposal: 'sugestão da IA para revisar', dead_link: 'link quebrado — corrigir manualmente',
+  fetch_failed: 'não foi possível abrir a página', unchanged: 'página igual à da última verificação',
+  nothing: 'sem prazo novo na página', failed: 'erro ao salvar',
 };
 const MODEL_LABELS = {
   'openai/gpt-oss-20b': 'GPT OSS 20B',
   'openai/gpt-oss-120b': 'GPT OSS 120B',
   'z-ai/glm-5.2': 'GLM 5.2',
+  'minimaxai/minimax-m3.1-flash': 'MiniMax M3.1 Flash',
+  'z-ai/glm-5.3-flash': 'GLM 5.3 Flash',
+  'nvidia/nemotron-3-ultra-550b-a55b': 'Nemotron 3 Ultra',
+  'stepfun-ai/step-5-preview': 'Step 5 Preview',
 };
 const SOURCE_AUTHORITY_LABELS = {
   official_rules_or_application: 'Regulamento ou inscrição oficial',
@@ -458,6 +469,8 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
   const [runs, setRuns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [researching, setResearching] = useState(false);
+  const [checkingDeadlines, setCheckingDeadlines] = useState(false);
+  const [deadlineReport, setDeadlineReport] = useState(null);
   const [manualBusy, setManualBusy] = useState(false);
   const [reviewingId, setReviewingId] = useState(null);
   const [manualUrl, setManualUrl] = useState('');
@@ -618,7 +631,7 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
     if (!post.opportunity?.id) return;
     setPostActionBusy(post.id); setNotice(null);
     try {
-      await deleteOpportunity(post.opportunity.id);
+      await discardOpportunity(post.opportunity.id);
       setNotice({ type: 'success', text: `“${post.opportunity.title || post.extracted?.title || 'Oportunidade'}” descartada.` });
       await Promise.all([load(), onCatalogChanged?.()]);
     } catch (error) { setNotice({ type: 'error', text: error.message }); }
@@ -703,7 +716,9 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
   // desta tela: essa fila é só pra quem ainda precisa de uma decisão.
   const qualifiedNew = useMemo(() => {
     if (logFilter !== 'qualified') return [];
-    return filteredPosts.filter((post) => !post.opportunity?.id || post.opportunity.status === 'Revisar');
+    // Só o que ainda tem uma decisão pendente: oportunidade existente e em
+    // "Revisar". Post sem oportunidade (excluída/descartada) não volta mais.
+    return filteredPosts.filter((post) => post.opportunity?.status === 'Revisar');
   }, [filteredPosts, logFilter]);
 
   const toggleOpportunity = (id) => setSelected((current) => {
@@ -803,7 +818,9 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
         ? 'Essa oportunidade já existia no catálogo — a pesquisa achou informações novas e mandou de volta para revisão.'
         : result.status === 'duplicate'
         ? 'Essa oportunidade já existe no catálogo e a pesquisa não achou nada novo além do que já está salvo.'
-        : 'Nenhuma oportunidade qualificada foi encontrada nessa URL.';
+        : result.status === 'failed'
+        ? `A pesquisa falhou: ${result.error || 'erro desconhecido'}`
+        : `Não entrou no catálogo: ${result.error || 'nenhuma oportunidade qualificada foi encontrada nessa URL.'}`;
       setNotice({ type: success || result.status === 'duplicate' ? 'success' : 'error', text: resultText });
       await load();
       if (success) {
@@ -812,6 +829,25 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
       }
     } catch (error) { setNotice({ type: 'error', text: error.message }); }
     finally { setManualBusy(false); }
+  };
+
+  // Verificação anual de prazos: barata (sem IA na maioria dos casos). O que
+  // a página oficial confirma com citação literal é aplicado direto; o que a
+  // IA sugere vira proposta pendente na lista abaixo.
+  const runDeadlineCheck = async () => {
+    setCheckingDeadlines(true); setNotice(null); setDeadlineReport(null);
+    try {
+      const result = await checkCatalogDeadlines();
+      setDeadlineReport(result);
+      const c = result.counts || {};
+      const applied = (c.deadline || 0) + (c.rolling || 0) + (c.closed || 0);
+      setNotice({ type: 'success', text: result.checked
+        ? `${result.checked} verificadas: ${applied} atualizadas automaticamente, ${c.proposal || 0} sugestões para revisar, ${c.dead_link || 0} links quebrados, ${(c.nothing || 0) + (c.unchanged || 0)} sem novidade.`
+        : 'Nenhuma oportunidade precisa de verificação agora.' });
+      await load();
+      if (applied) await onCatalogChanged?.();
+    } catch (error) { setNotice({ type: 'error', text: error.message }); }
+    finally { setCheckingDeadlines(false); }
   };
 
   const runCatalogResearch = async () => {
@@ -917,6 +953,10 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
             <div><span className="sentinel-eyebrow">REVISÃO ASSISTIDA</span><h2>Compare fontes e revise cada mudança.</h2><p>O Sentinel compara as oportunidades com páginas oficiais. Você escolhe quais sugestões aplicar.</p></div>
             <div className="research-hero-counter"><strong>{selected.size}</strong><span>{selected.size === 1 ? 'selecionada' : 'selecionadas'}</span><Button variant="primary" iconLeft={Ic('sparkles', 'ico-xs')} onClick={runCatalogResearch} disabled={!perms.canWrite || researching || selected.size === 0}>{researching ? 'Pesquisando…' : 'Gerar propostas'}</Button></div>
           </section>
+          <Card><CardHeader><CardTitle style={{ fontSize: 16 }}>Verificação anual de prazos</CardTitle><p className="card-helper">Confere até 15 oportunidades com prazo vencido, vazio ou só com o mês. Prazos confirmados na página oficial são atualizados na hora; sugestões da IA aparecem para revisão.</p></CardHeader><CardBody>
+            <Button variant="outline" iconLeft={Ic('calendar', 'ico-xs')} onClick={runDeadlineCheck} disabled={!perms.canWrite || checkingDeadlines}>{checkingDeadlines ? 'Verificando…' : 'Verificar prazos'}</Button>
+            {deadlineReport?.results?.length > 0 && <ul className="deadline-report">{deadlineReport.results.map((item) => <li key={item.id}><strong>{item.title}</strong> — {DEADLINE_RESULT_LABELS[item.kind] || item.kind}{item.applied?.deadline ? `: ${item.applied.deadline}` : ''}{item.proposal?.value ? `: ${item.proposal.value} (sugestão)` : ''}</li>)}</ul>}
+          </CardBody></Card>
           {progress && <div className="research-progress"><div style={{ width: `${Math.min(100, (progress.processed / progress.total) * 100)}%` }} /><span>{progress.processed} de {progress.total} {progress.total === 1 ? 'pesquisada' : 'pesquisadas'}</span></div>}
 
           <Card>
@@ -963,8 +1003,11 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
           {/* Antes contava só os 250 posts mais recentes (fetchSentinelPosts
               tem limite); com mais de 250 no total, os números batidos ficavam
               menores que o real (ex.: "17 Qualificadas" na tela vs. 23 no
-              banco). Agora usa contagem exata por status. */}
-          <div className="sentinel-stats"><Card><CardBody><Stat label="Na fila" value={postCounts.queued ?? 0} icon={Ic('list-ordered', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Processando" value={postCounts.pending ?? 0} icon={Ic('clock-3', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Qualificadas" value={postCounts.qualified ?? 0} icon={Ic('badge-check', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Duplicadas" value={postCounts.duplicate ?? 0} icon={Ic('copy-check', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Falhas" value={postCounts.failed ?? 0} icon={Ic('triangle-alert', 'ico-sm')} /></CardBody></Card></div>
+              banco). Agora usa contagem exata por status.
+              Qualificadas/Duplicadas/Falhas saíram em 2026-11-28 (pedido do
+              time): totais acumulados desde sempre, não ajudavam a decidir
+              nada. Ficam só a fila e o que está processando agora. */}
+          <div className="sentinel-stats"><Card><CardBody><Stat label="Na fila" value={postCounts.queued ?? 0} icon={Ic('list-ordered', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Processando" value={postCounts.pending ?? 0} icon={Ic('clock-3', 'ico-sm')} /></CardBody></Card></div>
 
           <Card flat>
             <CardHeader><CardTitle style={{ fontSize: 16 }}>Sites e fóruns (scrapers)</CardTitle><p className="card-helper">Mesma fila e mesmos filtros do Instagram. A busca já filtra duplicatas contra o catálogo e a pesquisa roda sozinha em seguida (até 25 itens por vez) — sem precisar escolher um por um. O Instagram está incluído aqui como mais uma fonte: clique nele para gerenciar as contas.</p></CardHeader>

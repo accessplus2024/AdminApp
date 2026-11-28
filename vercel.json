@@ -8,5 +8,11 @@
       "maxDuration": 300,
       "memory": 2048
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/scrape-sources",
+      "schedule": "0 9 * * *"
+    }
+  ]
 }
