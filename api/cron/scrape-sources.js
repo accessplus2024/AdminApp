@@ -65,7 +65,7 @@ import { buscarCandidatosDeEnriquecimento, confirmarEnriquecimento, enriquecerAu
 import { releaseStalePendingPosts } from '../lib/staleRecovery.js';
 import {
   processPost, activeOpportunityTagNames, createRun, updateRun,
-  discoveryTitleSimilarity,
+  discoveryTitleSimilarity, scrapeInstagramLeads,
 } from '../sentinel.js';
 
 // Busca os itens brutos de UM site, sem aplicar filtro nenhum ainda — cada
@@ -108,6 +108,11 @@ function precisaDeFiltroDeTexto(site) {
 
 const DEFAULT_MAX_CANDIDATES = 10;
 const HARD_MAX_CANDIDATES = 25; // mesmo teto que o Sentinel do Instagram usa
+// Cron diário: no máximo 10 leads pesquisados por dia (pedido de 2026-11-28:
+// não processar centenas de oportunidades fora do público).
+const CRON_MAX_RESEARCH = 10;
+// Instagram (Apify) só uma vez por semana: segunda-feira (UTC).
+const INSTAGRAM_WEEKDAY = 1;
 
 function supabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -118,7 +123,10 @@ function supabaseAdmin() {
 
 function cronAutorizado(req) {
   // Vercel Cron sends this automatically when CRON_SECRET is set on the project.
-  if (!process.env.CRON_SECRET) return true; // no secret configured yet -> don't lock yourself out
+  // Fecha por padrão (2026-11-28): com o cron diário religado, uma rota GET
+  // aberta deixaria qualquer pessoa gastar Apify/NVIDIA. Sem CRON_SECRET no
+  // Vercel, o cron não roda — configure-o em Settings → Environment Variables.
+  if (!process.env.CRON_SECRET) return false;
   return (req.headers.authorization || '') === `Bearer ${process.env.CRON_SECRET}`;
 }
 
@@ -596,15 +604,16 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      // Rota do cron diário automático — DESLIGADA a pedido (removemos a
-      // entrada em vercel.json). A Vercel não chama mais isso sozinha; a
-      // pessoa agora decide manualmente quando coletar/pesquisar (tela Web),
-      // no ritmo que preferir (ex.: uma vez por semana), em vez de rodar
-      // sem supervisão todo dia. Deixamos o código aqui só como referência
-      // caso um cron seja religado no futuro — sem entrada em vercel.json,
-      // esta rota nunca é chamada automaticamente (cronAutorizado também
-      // continua exigindo o segredo do cron, então não dá pra disparar isso
-      // sem querer pela UI).
+      // Rota do cron diário (RELIGADA em 2026-11-28, ver vercel.json):
+      //   todo dia  — coleta os sites WordPress (filtro rígido + dedup no
+      //               catálogo, sem IA), pesquisa no máximo CRON_MAX_RESEARCH
+      //               leads com o modelo barato (MiniMax) e enriquece links
+      //               das aprovadas recentes;
+      //   segunda   — em vez de pesquisar, coleta o Instagram (Apify, só
+      //               enfileira); a pesquisa desses leads fica pro dia seguinte,
+      //               pra caber nos 300s da função.
+      // A revisão/aprovação diária é feita depois pelo Claude (tarefa agendada
+      // + ferramentas list_review_queue/decide_opportunity do servidor MCP).
       if (!cronAutorizado(req)) { res.status(401).json({ error: 'Não autorizado.' }); return; }
       // Limpeza automática é "best-effort": se falhar, não deve travar a coleta do dia.
       let limpezaAutomatica = 0;
@@ -625,10 +634,21 @@ export default async function handler(req, res) {
       // Pesquisa automática também é "best-effort": uma falha aqui não deve
       // impedir o resto do cron (limpeza/enriquecimento) de rodar.
       let pesquisaAutomatica = { fase: 'research', processados: 0, resultados: [] };
-      try {
-        pesquisaAutomatica = await pesquisarCandidatos(supabase, { maxCandidates: HARD_MAX_CANDIDATES });
-      } catch (error) {
-        console.error('Pesquisa automática de candidatos web falhou:', error.message);
+      let instagramSemanal = null;
+      if (new Date().getUTCDay() === INSTAGRAM_WEEKDAY) {
+        try {
+          const ig = await scrapeInstagramLeads(supabase, null);
+          instagramSemanal = { contas: ig.accounts.length, enfileirados: ig.queuedPosts.length, jaNoCatalogo: ig.skippedKnownOpportunity, foraDoPublico: ig.skippedOffTarget, notaBaixa: ig.skippedLowScore };
+        } catch (error) {
+          console.error('Coleta semanal do Instagram falhou:', error.message);
+          instagramSemanal = { erro: error.message };
+        }
+      } else {
+        try {
+          pesquisaAutomatica = await pesquisarCandidatos(supabase, { maxCandidates: CRON_MAX_RESEARCH });
+        } catch (error) {
+          console.error('Pesquisa automática de candidatos falhou:', error.message);
+        }
       }
       // Enriquecimento automático também é "best-effort": nunca deve travar a
       // coleta do dia se Serper/YouTube/Reddit ou a IA falharem.
@@ -638,7 +658,7 @@ export default async function handler(req, res) {
       } catch (error) {
         console.error('Enriquecimento automático falhou:', error.message);
       }
-      res.status(200).json({ ...resultado, pesquisaAutomatica, limpezaAutomatica, enriquecimentoAutomatico, travadosLiberadosAutomatico });
+      res.status(200).json({ ...resultado, pesquisaAutomatica, instagramSemanal, limpezaAutomatica, enriquecimentoAutomatico, travadosLiberadosAutomatico });
       return;
     }
     if (req.method === 'POST') {
