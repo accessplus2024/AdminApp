@@ -1070,6 +1070,15 @@ function modelRequestOptions(model) {
   if (model.startsWith('z-ai/glm-')) {
     return { chat_template_kwargs: { enable_thinking: false, clear_thinking: true } };
   }
+  // Nemotron 3 e Step 5 também "pensam" antes de responder; com prompts longos
+  // o raciocínio gastava todo o max_tokens e a resposta vinha vazia (caso real,
+  // 2026-11-28: pesquisa por URL do Programa Bloomer).
+  if (model.startsWith('nvidia/nemotron')) {
+    return { chat_template_kwargs: { enable_thinking: false } };
+  }
+  if (model.startsWith('stepfun-ai/')) {
+    return { reasoning_effort: 'low' };
+  }
   return {};
 }
 
@@ -1092,6 +1101,9 @@ export async function callModel(system, user, { maxTokens = 2048, modelOffset = 
   const order = [...MODELS.slice(offset), ...MODELS.slice(0, offset)];
   for (const model of order) {
     const startedAt = Date.now();
+    // 429 = limite de requisições do plano gratuito da NVIDIA (~40/min). Uma
+    // espera curta e uma nova tentativa no MESMO modelo costuma bastar.
+    for (let rateLimitRetry = 0; rateLimitRetry < 2; rateLimitRetry += 1) {
     try {
       const stream = await openAiClient().chat.completions.create({
         model,
@@ -1110,7 +1122,9 @@ export async function callModel(system, user, { maxTokens = 2048, modelOffset = 
         if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
         if (chunk.usage) usage = chunk.usage;
       }
-      if (!content.trim()) throw new Error('O modelo devolveu uma resposta vazia.');
+      if (!content.trim()) throw new Error(finishReason === 'length'
+        ? 'O modelo gastou todo o limite de tokens raciocinando e não respondeu.'
+        : 'O modelo devolveu uma resposta vazia.');
       const attempt = {
         model, status: 'succeeded', duration_ms: Date.now() - startedAt,
         input_tokens: usage?.prompt_tokens || 0, output_tokens: usage?.completion_tokens || 0,
@@ -1123,11 +1137,15 @@ export async function callModel(system, user, { maxTokens = 2048, modelOffset = 
       });
       return { content, model, attempts, metrics, finishReason };
     } catch (error) {
+      const rateLimited = error?.status === 429 || /\b429\b/.test(String(error?.message || ''));
       attempts.push({
         model, status: 'failed', duration_ms: Date.now() - startedAt,
         error: modelErrorMessage(error),
       });
       metrics = addMetrics(metrics, { modelCalls: 1 });
+      if (rateLimited && rateLimitRetry === 0) { await new Promise((resolve) => setTimeout(resolve, 8000)); continue; }
+      break;
+    }
     }
   }
   const error = new Error(`Todos os modelos falharam: ${attempts.map((attempt) => `${attempt.model} (${attempt.error})`).join('; ')}`);
