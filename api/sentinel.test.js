@@ -9,7 +9,7 @@ import {
   normalizeDeadlineOutput, normalizeDiscoveryResult, normalizeEligibilityForCatalog,
   normalizeKeywordTags, normalizeLineList, normalizeLocationForCatalog, normalizeQualification,
   normalizeResearchBrief, qualificationAtomicSelection, qualificationCatalogPatch, researchBriefPrompt, researchOpportunityDossier,
-  escapeStrayQuotes, opportunityDiscoveryKey, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
+  deepDivePathsFor, escapeStrayQuotes, opportunityDiscoveryKey, readerTargetErrorStatus, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
   vagueDeadlineChange,
 } from './sentinel';
 
@@ -244,6 +244,17 @@ describe('Sentinel catalog evidence validation', () => {
     expect(parseJsonObject('{"description":"Linha 1\nLinha 2"}')).toEqual({ description: 'Linha 1\nLinha 2' });
     // JSON já válido não muda
     expect(escapeStrayQuotes('{"a":"b \\"c\\" d","e":[1,2]}')).toBe('{"a":"b \\"c\\" d","e":[1,2]}');
+  });
+
+  test('página de erro do leitor não conta como fonte (caso real: Criativos da Escola, 2026-11-28)', () => {
+    expect(readerTargetErrorStatus('Title: Not found\n\nURL Source: https://x.br/faq\n\nWarning: Target URL returned error 404: Not Found\n')).toBe(404);
+    expect(readerTargetErrorStatus('Title: Home\n\nMarkdown Content:\nInscrições abertas até 10 de março.')).toBeNull();
+  });
+
+  test('tenta caminhos em português em sites .br', () => {
+    expect(deepDivePathsFor('https://premio.criativosdaescola.com.br')).toContain('/perguntas-frequentes');
+    expect(deepDivePathsFor('https://premio.criativosdaescola.com.br')).toContain('/regulamento');
+    expect(deepDivePathsFor('https://www.technovation.org/accelerator-pipeline')).toContain('/how-to-apply');
   });
 
   test('normaliza marcadores sem alterar o conteúdo dos itens', () => {

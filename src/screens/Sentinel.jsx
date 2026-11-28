@@ -803,7 +803,9 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
         ? 'Essa oportunidade já existia no catálogo — a pesquisa achou informações novas e mandou de volta para revisão.'
         : result.status === 'duplicate'
         ? 'Essa oportunidade já existe no catálogo e a pesquisa não achou nada novo além do que já está salvo.'
-        : 'Nenhuma oportunidade qualificada foi encontrada nessa URL.';
+        : result.status === 'failed'
+        ? `A pesquisa falhou: ${result.error || 'erro desconhecido'}`
+        : `Não entrou no catálogo: ${result.error || 'nenhuma oportunidade qualificada foi encontrada nessa URL.'}`;
       setNotice({ type: success || result.status === 'duplicate' ? 'success' : 'error', text: resultText });
       await load();
       if (success) {

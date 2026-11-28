@@ -841,6 +841,18 @@ function compactResearchText(value, maxChars) {
   return segments.join('\n\n').slice(0, maxChars);
 }
 
+// O leitor de reserva (r.jina.ai) responde 200 mesmo quando a página pedida
+// não existe, com "Warning: Target URL returned error 404: Not Found". Antes
+// isso virava uma "fonte" e ocupava as poucas vagas de páginas adjacentes
+// (caso real, 2026-11-28: Prêmio Criativos da Escola — as vagas foram para
+// /faq e /faqs inexistentes e a página de perguntas frequentes real nunca foi
+// lida). Devolve o código de erro (4xx/5xx) ou null.
+export function readerTargetErrorStatus(raw) {
+  const match = /Target URL returned error (\d{3})/i.exec(String(raw || '').slice(0, 2000));
+  const status = match ? Number(match[1]) : null;
+  return status && status >= 400 ? status : null;
+}
+
 async function fetchReaderPage(url, { maxChars, discoverLinks, linkContext, pageFetches = 0 }) {
   const fallback = await fetch(`https://r.jina.ai/${url}`, {
     headers: { Accept: 'text/plain' },
@@ -848,6 +860,8 @@ async function fetchReaderPage(url, { maxChars, discoverLinks, linkContext, page
   });
   if (!fallback.ok) throw Object.assign(new Error(`HTTP ${fallback.status}`), { pageFetches: pageFetches + 1 });
   const raw = repairExtractedText(await fallback.text());
+  const targetStatus = readerTargetErrorStatus(raw);
+  if (targetStatus) throw Object.assign(new Error(`HTTP ${targetStatus}`), { pageFetches: pageFetches + 1 });
   return {
     url,
     text: compactResearchText(raw, maxChars),
@@ -872,6 +886,10 @@ async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, li
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; AccessPlus-Sentinel/3.0)', Accept: 'text/html,text/plain,application/pdf' },
       signal: AbortSignal.timeout(12_000),
     });
+    // Página que não existe não vale uma segunda tentativa pelo leitor.
+    if (response.status === 404 || response.status === 410) {
+      throw Object.assign(new Error(`Não foi possível ler ${url} (HTTP ${response.status}).`), { pageFetches, notFound: true });
+    }
     if (response.ok) {
       const contentType = String(response.headers.get('content-type') || '').toLowerCase();
       if (contentType.includes('application/pdf')) {
@@ -892,13 +910,26 @@ async function fetchPageText(url, { maxChars = 12_000, discoverLinks = false, li
         return { url: finalUrl, text, links, pageFetches };
       }
     }
-  } catch { /* use the text fallback */ }
+  } catch (error) {
+    if (error?.notFound) throw error;
+    /* use the text fallback */
+  }
 
   try {
     return await fetchReaderPage(url, { maxChars, discoverLinks, linkContext, pageFetches });
   } catch (error) {
     throw Object.assign(new Error(`Não foi possível ler ${url} (${String(error.message || error)}).`), { pageFetches: error.pageFetches || pageFetches });
   }
+}
+
+// Caminhos comuns de FAQ/inscrição tentados direto no mesmo domínio. Sites
+// brasileiros (.br) usam nomes em português — antes só se tentava inglês.
+const DEEP_DIVE_PATHS_EN = ['/faq', '/faqs', '/frequently-asked-questions', '/apply', '/application', '/how-to-apply'];
+const DEEP_DIVE_PATHS_PT = ['/regulamento', '/inscricoes', '/inscricao', '/perguntas-frequentes', '/como-participar', '/edital', '/faq'];
+export function deepDivePathsFor(url) {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* invalid url */ }
+  return host.endsWith('.br') ? DEEP_DIVE_PATHS_PT : DEEP_DIVE_PATHS_EN;
 }
 
 export async function fetchResearchSources(url, opportunity = {}) {
@@ -948,8 +979,7 @@ export async function fetchResearchSources(url, opportunity = {}) {
   // de depender só de achar e pontuar esse link, tenta direto os caminhos
   // mais comuns de FAQ/inscrição no mesmo domínio — se não existir, é só um
   // 404 a mais na lista de falhas, sem custo real.
-  const deepDivePaths = ['/faq', '/faqs', '/frequently-asked-questions', '/apply', '/application', '/how-to-apply'];
-  const deepDiveGuesses = deepDivePaths
+  const deepDiveGuesses = deepDivePathsFor(primary.url)
     .map((path) => { try { return new URL(path, primary.url).href; } catch { return null; } })
     .filter(Boolean)
     .map((guessUrl) => ({ url: guessUrl, label: 'Página comum de FAQ/inscrição (tentativa direta)', score: 20 }));
