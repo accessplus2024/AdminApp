@@ -20,7 +20,7 @@ import {
 import {
   addInstagramAccount, fetchInstagramAccounts, removeInstagramAccount, setInstagramAccountActive,
 } from '../lib/instagramAccounts';
-import { deleteOpportunity, updateOpportunity } from '../lib/opportunities';
+import { discardOpportunity, updateOpportunity } from '../lib/opportunities';
 
 const FIELD_LABELS = {
   title: 'Título', description: 'Descrição', link: 'Link', deadline: 'Prazo', areas: 'Áreas',
@@ -631,7 +631,7 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
     if (!post.opportunity?.id) return;
     setPostActionBusy(post.id); setNotice(null);
     try {
-      await deleteOpportunity(post.opportunity.id);
+      await discardOpportunity(post.opportunity.id);
       setNotice({ type: 'success', text: `“${post.opportunity.title || post.extracted?.title || 'Oportunidade'}” descartada.` });
       await Promise.all([load(), onCatalogChanged?.()]);
     } catch (error) { setNotice({ type: 'error', text: error.message }); }
@@ -716,7 +716,9 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
   // desta tela: essa fila é só pra quem ainda precisa de uma decisão.
   const qualifiedNew = useMemo(() => {
     if (logFilter !== 'qualified') return [];
-    return filteredPosts.filter((post) => !post.opportunity?.id || post.opportunity.status === 'Revisar');
+    // Só o que ainda tem uma decisão pendente: oportunidade existente e em
+    // "Revisar". Post sem oportunidade (excluída/descartada) não volta mais.
+    return filteredPosts.filter((post) => post.opportunity?.status === 'Revisar');
   }, [filteredPosts, logFilter]);
 
   const toggleOpportunity = (id) => setSelected((current) => {

@@ -107,13 +107,27 @@ export async function updateOpportunity(id, campos) {
 // origem não vira mais oportunidade — sem isso, o post ligado a ela continua
 // para sempre com o rótulo "Qualificada" em "Resultados por fonte", como se
 // a oportunidade ainda existisse no catálogo (mesmo já excluída).
-async function marcarPostsComoRemovidos(opportunityId) {
+// O post também sai de "qualified" (vira "rejected"): antes ficava qualificado
+// e, depois do delete, sem oportunidade ligada — e voltava a aparecer.
+async function marcarPostsComoRemovidos(opportunityId, nota) {
   if (!opportunityId) return;
-  const nota = `Removida do catálogo em ${new Date().toLocaleDateString('pt-BR')} (excluída após aprovação/qualificação).`;
   await supabase.from('sentinel_posts')
-    .update({ error: nota })
-    .eq('opportunity_id', opportunityId)
-    .is('error', null);
+    .update({ status: 'rejected', error: nota || `Removida do catálogo em ${new Date().toLocaleDateString('pt-BR')}.` })
+    .eq('opportunity_id', opportunityId);
+}
+
+// Descartar uma oportunidade vinda do Sentinel (botão em "Resultados por
+// fonte"). NÃO exclui a linha: ela vai para Rascunho como fora do público.
+// Assim a coleta seguinte reconhece o mesmo programa no catálogo e não o
+// traz de novo (o filtro de duplicatas compara com todas as oportunidades,
+// inclusive as descartadas). Mesma regra da revisão diária do Claude.
+export async function discardOpportunity(id, reason = 'Descartada manualmente no painel.') {
+  garantirConfig();
+  await marcarPostsComoRemovidos(id, `Descartada em ${new Date().toLocaleDateString('pt-BR')}: ${reason}`);
+  const { error } = await supabase.from('opportunities')
+    .update({ status: 'Rascunho', qualification_status: 'unqualified', qualification_reason: reason })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 export async function deleteOpportunity(id) {
