@@ -46,12 +46,12 @@
 //          (search + AI check; saves only high-confidence links).
 
 import { createClient } from '@supabase/supabase-js';
-import { FONTES, FONTES_SEMPRE_ATIVAS, FILTROS } from '../lib/scraperSources.js';
-import { coletarWp, coletarRss } from '../lib/scraperFetch.js';
-import { passaFiltro, slugTitulo, pontuarItem } from '../lib/scraperFilters.js';
-import { findCatalogMatch } from '../lib/catalogMatch.js';
-import { enriquecerAutomaticamente } from '../lib/enrichment.js';
-import { releaseStalePendingPosts } from '../lib/staleRecovery.js';
+import { FONTES, FONTES_SEMPRE_ATIVAS, FILTROS } from '../_lib/scraperSources.js';
+import { coletarWp, coletarRss } from '../_lib/scraperFetch.js';
+import { passaFiltro, slugTitulo, pontuarItem } from '../_lib/scraperFilters.js';
+import { findCatalogMatch } from '../_lib/catalogMatch.js';
+import { enriquecerAutomaticamente } from '../_lib/enrichment.js';
+import { releaseStalePendingPosts } from '../_lib/staleRecovery.js';
 import {
   processPost, activeOpportunityTagNames, createRun, updateRun,
   discoveryTitleSimilarity, scrapeInstagramLeads,
@@ -64,7 +64,7 @@ import {
 async function coletarItensBrutos(site, dias) {
   // Só WordPress (REST, com RSS de reserva) ou RSS puro. Os métodos 'js'
   // (Chromium), 'estatico' e 'reddit' foram removidos em 2026-11-28: nenhuma
-  // fonte ativa os usava (ver histórico em api/lib/scraperSources.js).
+  // fonte ativa os usava (ver histórico em api/_lib/scraperSources.js).
   if (site.metodo === 'wp') return coletarWp(site, dias);
   if (site.metodo === 'rss') return coletarRss(site, dias);
   throw new Error(`Método de coleta desconhecido: ${site.metodo}`);
@@ -598,7 +598,7 @@ export default async function handler(req, res) {
         console.error('Exclusão de desqualificadas falhou:', error.message);
       }
       // Destrava posts presos em "pending" por uma execução anterior que
-      // morreu no meio (ver api/lib/staleRecovery.js) — também best-effort.
+      // morreu no meio (ver api/_lib/staleRecovery.js) — também best-effort.
       let travadosLiberadosAutomatico = { requeued: 0, failed: 0 };
       try {
         travadosLiberadosAutomatico = await releaseStalePendingPosts(supabase);
@@ -648,7 +648,7 @@ export default async function handler(req, res) {
         catch (error) { console.error('Limpeza de sentinel_posts falhou:', error.message); }
         // Destrava posts presos em "pending" por uma execução anterior que
         // morreu no meio (aba fechada, timeout do servidor, ninguém clicou
-        // em "Cancelar") — ver api/lib/staleRecovery.js. Roda a cada
+        // em "Cancelar") — ver api/_lib/staleRecovery.js. Roda a cada
         // "Coletar" manual, não só no cron (hoje desligado), pra não
         // depender de ninguém lembrar de cancelar uma execução esquecida.
         let travadosLiberados = { requeued: 0, failed: 0 };

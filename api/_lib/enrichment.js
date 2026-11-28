@@ -1,4 +1,4 @@
-// api/lib/enrichment.js
+// api/_lib/enrichment.js
 //
 // Fase 3 — depois que uma oportunidade fica "Aprovada" no catálogo, busca
 // links extras em fontes que NÃO fazem parte da coleta normal (fase 1). Isso é

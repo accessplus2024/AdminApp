@@ -1,4 +1,4 @@
-// api/lib/catalogMatch.js
+// api/_lib/catalogMatch.js
 //
 // Reconhecer, SEM IA e sem rede, se um lead novo (título de post de blog ou
 // legenda de Instagram) é uma oportunidade que já está no catálogo. Roda ANTES

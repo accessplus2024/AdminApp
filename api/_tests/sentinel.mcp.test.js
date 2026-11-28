@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildOpportunityResearchPlan, discoveryResearchUrl, findGeographicExclusionEvidence, findStructuralIneligibilityEvidence, normalizeResearchBrief, processPost, researchExistingOpportunity, validateFieldEvidence } from './sentinel.js';
+import { buildOpportunityResearchPlan, discoveryResearchUrl, findGeographicExclusionEvidence, findStructuralIneligibilityEvidence, normalizeResearchBrief, processPost, researchExistingOpportunity, validateFieldEvidence } from '../sentinel.js';
 
 // The MCP server (mcp/server.js) runs the catalog review with the client's
 // model answers injected via `deps`. These tests pin that the injected path

@@ -1,11 +1,11 @@
 import { ApifyClient } from 'apify-client';
 import OpenAI from 'openai';
 import { createClient } from '@supabase/supabase-js';
-import { releaseStalePendingPosts } from './lib/staleRecovery.js';
-import { modelProviderConfig } from './lib/modelProvider.js';
-import { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch } from './lib/catalogMatch.js';
-import { passaFiltro } from './lib/scraperFilters.js';
-import { FILTROS } from './lib/scraperSources.js';
+import { releaseStalePendingPosts } from './_lib/staleRecovery.js';
+import { modelProviderConfig } from './_lib/modelProvider.js';
+import { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch } from './_lib/catalogMatch.js';
+import { passaFiltro } from './_lib/scraperFilters.js';
+import { FILTROS } from './_lib/scraperSources.js';
 
 export const config = { maxDuration: 300 };
 
@@ -683,7 +683,7 @@ function comparableHost(hostname) {
 
 // Sites-semente que só AGREGAM/REPORTAM oportunidades de terceiros (blogs de
 // vagas, não a organização que roda o programa). Mantenha em sincronia com os
-// "url" de api/lib/scraperSources.js#FONTES. Achado num caso real: a bolsa
+// "url" de api/_lib/scraperSources.js#FONTES. Achado num caso real: a bolsa
 // FAWE Mastercard Foundation (só pra jovens de Gana) veio de uma notícia no
 // Opportunity Desk; uma página completamente diferente do MESMO blog (um post
 // de 2014 sobre outro prêmio, só porque a URL continha "application") virou
@@ -1839,7 +1839,7 @@ async function runDiscovery(supabase, maxCandidates, runId) {
   }
   // Rede de segurança contra posts presos em "pending" por uma execução
   // anterior que morreu no meio — agora compartilhada com o fluxo de sites
-  // (ver api/lib/staleRecovery.js) e com limite de tentativas: depois de
+  // (ver api/_lib/staleRecovery.js) e com limite de tentativas: depois de
   // travar repetidas vezes, o post vai para "failed" em vez de voltar pra
   // fila pra sempre sem ninguém perceber.
   await releaseStalePendingPosts(supabase);
@@ -3521,7 +3521,7 @@ export default async function handler(req, res) {
     const user = await authorize(req, supabase);
     const action = req.body?.action;
     // Best-effort: destrava posts presos em "pending" por uma execução
-    // anterior que morreu (ver api/lib/staleRecovery.js) a cada chamada ao
+    // anterior que morreu (ver api/_lib/staleRecovery.js) a cada chamada ao
     // Sentinel, não só quando alguém clica em "Coletar" — assim uma execução
     // esquecida (aba fechada, ninguém cancelou) não fica presa até a próxima
     // vez que alguém rodar o Instagram de propósito. Uma falha aqui nunca
@@ -3542,9 +3542,9 @@ export default async function handler(req, res) {
       return res.status(200).json({ ...result, runId: run.id });
     }
     if (action === 'deadline-check') {
-      // Verificação anual barata de prazos (api/lib/deadlineCheck.js). Import
+      // Verificação anual barata de prazos (api/_lib/deadlineCheck.js). Import
       // dinâmico: o módulo importa este arquivo, então não pode ser estático.
-      const { runDeadlineCheck, MAX_PER_RUN } = await import('./lib/deadlineCheck.js');
+      const { runDeadlineCheck, MAX_PER_RUN } = await import('./_lib/deadlineCheck.js');
       const ids = [...new Set((req.body?.opportunityIds || []).map(Number).filter(Number.isFinite))].slice(0, MAX_PER_RUN);
       run = await createRun(supabase, user, 'deadline_check', ids.length || MAX_PER_RUN, ids.length ? { selected_ids: ids } : {});
       const outcome = await runDeadlineCheck(supabase, { runId: run.id, userId: user.id, opportunityIds: ids.length ? ids : null });

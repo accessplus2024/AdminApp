@@ -81,7 +81,7 @@ Same pipeline as the Sentinel's Instagram/manual discovery (`processPost` → re
 
 **Duplicates never change the catalog from here.** In the panel, a "newer edition" duplicate overwrites the existing row and sends it back to `Revisar`; on the MCP path (`overwriteDuplicates: false`) the tool returns the existing id and tells the agent to run `start_review`, so the update becomes a field-by-field proposal instead.
 
-Leads left `pending` for more than 10 minutes go back to the queue (`api/lib/staleRecovery.js`); each discovery step refreshes the lead so a slow session doesn't lose it.
+Leads left `pending` for more than 10 minutes go back to the queue (`api/_lib/staleRecovery.js`); each discovery step refreshes the lead so a slow session doesn't lose it.
 
 ### How the review works
 

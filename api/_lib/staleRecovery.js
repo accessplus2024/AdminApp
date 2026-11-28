@@ -1,4 +1,4 @@
-// api/lib/staleRecovery.js
+// api/_lib/staleRecovery.js
 //
 // Rede de segurança compartilhada contra posts do Sentinel presos em
 // "pending" (mostrado como "Processando" na tela) — acontece quando uma

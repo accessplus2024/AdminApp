@@ -11,7 +11,7 @@ import {
   normalizeResearchBrief, qualificationAtomicSelection, qualificationCatalogPatch, researchBriefPrompt, researchOpportunityDossier,
   deepDivePathsFor, escapeStrayQuotes, opportunityDiscoveryKey, readerTargetErrorStatus, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
   vagueDeadlineChange,
-} from './sentinel';
+} from '../sentinel';
 
 describe('discoveryCandidateLimit', () => {
   test('limita mesmo quando allQueued pede a fila inteira, pra não estourar o timeout do servidor', () => {

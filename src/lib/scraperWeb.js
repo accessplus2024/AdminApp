@@ -6,7 +6,7 @@
 // vercel.json); estes botões servem para rodar fora do horário.
 import { isSupabaseConfigured, supabase } from './supabase';
 
-// Mantenha esta lista igual aos "nome" em api/lib/scraperSources.js — é só para
+// Mantenha esta lista igual aos "nome" em api/_lib/scraperSources.js — é só para
 // mostrar os botões; a fonte de verdade de qual site realmente roda é o backend.
 export const WEB_SOURCES = [
   'Opportunity Desk', 'Opportunities for Youth', 'OYAOP',

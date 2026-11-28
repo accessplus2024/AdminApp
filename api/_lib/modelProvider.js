@@ -1,4 +1,4 @@
-// api/lib/modelProvider.js
+// api/_lib/modelProvider.js
 //
 // Qual API OpenAI-compatível o Sentinel usa para chamar modelos. O padrão
 // continua sendo a API gratuita da NVIDIA (comportamento de produção
