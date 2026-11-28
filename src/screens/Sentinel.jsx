@@ -997,8 +997,11 @@ export default function Sentinel({ perms, opportunities = [], catalogLoading = f
           {/* Antes contava só os 250 posts mais recentes (fetchSentinelPosts
               tem limite); com mais de 250 no total, os números batidos ficavam
               menores que o real (ex.: "17 Qualificadas" na tela vs. 23 no
-              banco). Agora usa contagem exata por status. */}
-          <div className="sentinel-stats"><Card><CardBody><Stat label="Na fila" value={postCounts.queued ?? 0} icon={Ic('list-ordered', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Processando" value={postCounts.pending ?? 0} icon={Ic('clock-3', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Qualificadas" value={postCounts.qualified ?? 0} icon={Ic('badge-check', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Duplicadas" value={postCounts.duplicate ?? 0} icon={Ic('copy-check', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Falhas" value={postCounts.failed ?? 0} icon={Ic('triangle-alert', 'ico-sm')} /></CardBody></Card></div>
+              banco). Agora usa contagem exata por status.
+              Qualificadas/Duplicadas/Falhas saíram em 2026-11-28 (pedido do
+              time): totais acumulados desde sempre, não ajudavam a decidir
+              nada. Ficam só a fila e o que está processando agora. */}
+          <div className="sentinel-stats"><Card><CardBody><Stat label="Na fila" value={postCounts.queued ?? 0} icon={Ic('list-ordered', 'ico-sm')} /></CardBody></Card><Card><CardBody><Stat label="Processando" value={postCounts.pending ?? 0} icon={Ic('clock-3', 'ico-sm')} /></CardBody></Card></div>
 
           <Card flat>
             <CardHeader><CardTitle style={{ fontSize: 16 }}>Sites e fóruns (scrapers)</CardTitle><p className="card-helper">Mesma fila e mesmos filtros do Instagram. A busca já filtra duplicatas contra o catálogo e a pesquisa roda sozinha em seguida (até 25 itens por vez) — sem precisar escolher um por um. O Instagram está incluído aqui como mais uma fonte: clique nele para gerenciar as contas.</p></CardHeader>
