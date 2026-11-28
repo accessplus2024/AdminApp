@@ -1043,10 +1043,14 @@ function modelErrorMessage(error) {
   return String(error?.message || error || 'Falha desconhecida').slice(0, 500);
 }
 
-export async function callModel(system, user, { maxTokens = 2048 } = {}) {
+export async function callModel(system, user, { maxTokens = 2048, modelOffset = 0 } = {}) {
   const attempts = [];
   let metrics = emptyMetrics();
-  for (const model of MODELS) {
+  // modelOffset gira a ordem da cadeia: numa nova tentativa por JSON inválido,
+  // começa pelo PRÓXIMO modelo em vez de pedir de novo ao mesmo que errou.
+  const offset = MODELS.length ? modelOffset % MODELS.length : 0;
+  const order = [...MODELS.slice(offset), ...MODELS.slice(0, offset)];
+  for (const model of order) {
     const startedAt = Date.now();
     try {
       const stream = await openAiClient().chat.completions.create({
@@ -1060,8 +1064,10 @@ export async function callModel(system, user, { maxTokens = 2048 } = {}) {
       });
       let content = '';
       let usage;
+      let finishReason = null;
       for await (const chunk of stream) {
         content += chunk.choices?.[0]?.delta?.content || '';
+        if (chunk.choices?.[0]?.finish_reason) finishReason = chunk.choices[0].finish_reason;
         if (chunk.usage) usage = chunk.usage;
       }
       if (!content.trim()) throw new Error('O modelo devolveu uma resposta vazia.');
@@ -1075,7 +1081,7 @@ export async function callModel(system, user, { maxTokens = 2048 } = {}) {
         inputTokens: attempt.input_tokens,
         outputTokens: attempt.output_tokens,
       });
-      return { content, model, attempts, metrics };
+      return { content, model, attempts, metrics, finishReason };
     } catch (error) {
       attempts.push({
         model, status: 'failed', duration_ms: Date.now() - startedAt,
@@ -1090,6 +1096,44 @@ export async function callModel(system, user, { maxTokens = 2048 } = {}) {
   throw error;
 }
 
+// Os modelos copiam citações literais das fontes para dentro do JSON e às vezes
+// não escapam as aspas: ["Ser aluno do "ensino médio"", ...] quebra o parse com
+// "Expected ',' or ']' after array element" — a falha mais comum do Sentinel
+// (27 leads em 2026-11). Dentro de uma string, uma aspa só fecha a string se o
+// próximo caractere útil for , : } ] ou o fim; senão é aspa do texto e é escapada.
+// Quebras de linha cruas dentro de string também são escapadas.
+export function escapeStrayQuotes(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (!inString) {
+      if (char === '"') inString = true;
+      out += char;
+      continue;
+    }
+    if (escaped) { escaped = false; out += char; continue; }
+    if (char === '\\') { escaped = true; out += char; continue; }
+    if (char === '"') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      const next = text[j];
+      if (next === undefined || next === ',' || next === ':' || next === '}' || next === ']') {
+        inString = false;
+        out += char;
+      } else {
+        out += '\\"';
+      }
+      continue;
+    }
+    if (char === '\n') { out += '\\n'; continue; }
+    if (char === '\r') continue;
+    out += char;
+  }
+  return out;
+}
+
 export function parseJsonObject(raw) {
   const rawText = String(raw || '');
   const objectStart = rawText.indexOf('{');
@@ -1098,7 +1142,7 @@ export function parseJsonObject(raw) {
   try {
     return JSON.parse(match?.[0] || rawText.slice(objectStart));
   } catch (originalError) {
-    let candidate = rawText.slice(objectStart).replace(/```(?:json)?|```/gi, '').trim();
+    let candidate = escapeStrayQuotes(rawText.slice(objectStart).replace(/```(?:json)?|```/gi, '').trim());
     const stack = [];
     let inString = false;
     let escaped = false;
@@ -1125,13 +1169,14 @@ async function callStructuredModel(system, user, options = {}) {
   let metrics = emptyMetrics();
   const attempts = [];
   let lastError;
+  let maxTokens = options.maxTokens || 2048;
   for (let round = 0; round < 3; round += 1) {
     const retryInstruction = round === 0
       ? ''
       : round === 1
         ? '\n\nA resposta anterior não era JSON válido. Refaça a resposta completa, feche todos os arrays e objetos e devolva somente JSON cru.'
         : '\n\nA resposta continuou inválida. Responda novamente com JSON cru, compacto e sintaticamente válido. Não use markdown nem texto fora do objeto.';
-    const response = await callModel(system, `${user}${retryInstruction}`, options);
+    const response = await callModel(system, `${user}${retryInstruction}`, { ...options, maxTokens, modelOffset: round });
     metrics = addMetrics(metrics, response.metrics);
     try {
       return {
@@ -1142,6 +1187,8 @@ async function callStructuredModel(system, user, options = {}) {
       };
     } catch (error) {
       lastError = error;
+      // Resposta cortada pelo limite de tokens: a próxima tentativa ganha 50% a mais.
+      if (response.finishReason === 'length') maxTokens = Math.min(Math.ceil(maxTokens * 1.5), 8192);
       attempts.push(...response.attempts.map((attempt) => ({
         ...attempt,
         status: 'invalid_json',

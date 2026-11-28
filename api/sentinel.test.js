@@ -9,7 +9,7 @@ import {
   normalizeDeadlineOutput, normalizeDiscoveryResult, normalizeEligibilityForCatalog,
   normalizeKeywordTags, normalizeLineList, normalizeLocationForCatalog, normalizeQualification,
   normalizeResearchBrief, qualificationAtomicSelection, qualificationCatalogPatch, researchBriefPrompt, researchOpportunityDossier,
-  opportunityDiscoveryKey, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
+  escapeStrayQuotes, opportunityDiscoveryKey, parseDateParts, parseJsonObject, resolveProposalPatch, validateFieldEvidence,
   vagueDeadlineChange,
 } from './sentinel';
 
@@ -231,6 +231,19 @@ describe('Sentinel catalog evidence validation', () => {
     expect(parseJsonObject('{"updates":{"description":"texto interrompido')).toEqual({
       updates: { description: 'texto interrompido' },
     });
+  });
+
+  test('repara aspas não escapadas copiadas das fontes (caso real, 27 falhas em 2026-11)', () => {
+    expect(parseJsonObject('{"updates":{"eligibility":["Ser aluno do "ensino médio"","Morar no Brasil"]}}')).toEqual({
+      updates: { eligibility: ['Ser aluno do "ensino médio"', 'Morar no Brasil'] },
+    });
+    expect(parseJsonObject('{"evidence":{"deadline":{"quote":"Applications "close" on May 1, 2027.","kind":"application_deadline"}}}')).toEqual({
+      evidence: { deadline: { quote: 'Applications "close" on May 1, 2027.', kind: 'application_deadline' } },
+    });
+    // quebra de linha crua dentro da string
+    expect(parseJsonObject('{"description":"Linha 1\nLinha 2"}')).toEqual({ description: 'Linha 1\nLinha 2' });
+    // JSON já válido não muda
+    expect(escapeStrayQuotes('{"a":"b \\"c\\" d","e":[1,2]}')).toBe('{"a":"b \\"c\\" d","e":[1,2]}');
   });
 
   test('normaliza marcadores sem alterar o conteúdo dos itens', () => {
