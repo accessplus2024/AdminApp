@@ -40,6 +40,28 @@ const youthOk = passaFiltro({
   texto: 'A free gap year program for young people aged 18-19, open to all nationalities, fully funded.',
 }, FILTROS);
 assert.equal(youthOk.passou, true, `gap year deveria passar: ${youthOk.motivo}`);
+// Regra rígida (2026-11-28): "youth"/"young" sozinhos NÃO bastam — mesmo sem
+// marcador adulto. Antes isso passava e enchia a fila de programas 18-35.
+const youthSemSinalForte = passaFiltro({
+  texto: 'Fully funded youth leadership summit for young changemakers, open to all nationalities.',
+}, FILTROS);
+assert.equal(youthSemSinalForte.passou, false, 'youth sem sinal claro de ensino médio não deve passar');
+
+// ...mas com sinal claro de ensino médio, passa.
+const youthComSinalForte = passaFiltro({
+  texto: 'Fully funded youth leadership summit for high school students, open to all nationalities.',
+}, FILTROS);
+assert.equal(youthComSinalForte.passou, true, `deveria passar: ${youthComSinalForte.motivo}`);
+
+// Financeiro sem termos ambíguos: bolsa para ORGANIZAÇÕES ("grant") e "funded by"
+// não contam mais como sinal de que é grátis para o aluno.
+const soGrant = passaFiltro({ texto: 'Grant for high school clubs, funded by the XYZ Foundation.' }, FILTROS);
+assert.equal(soGrant.passou, false, '"grant"/"funded by" não deveriam contar como financeiro');
+const feeWaiver = passaFiltro({ texto: 'Summer camp for high school students with a fee waiver available.' }, FILTROS);
+assert.equal(feeWaiver.passou, true, `"fee waiver" deveria contar: ${feeWaiver.motivo}`);
+
+// Teto da fila e fonte desligada
+assert.equal(FILTROS.maxNovosPorSite, 10);
 console.log('ok: passaFiltro');
 
 // slugTitulo: mesma oportunidade com nomes ligeiramente diferentes -> mesmo slug

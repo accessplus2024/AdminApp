@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import { createClient } from '@supabase/supabase-js';
 import { releaseStalePendingPosts } from './lib/staleRecovery.js';
 import { modelProviderConfig } from './lib/modelProvider.js';
+import { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch } from './lib/catalogMatch.js';
 
 export const config = { maxDuration: 300 };
 
@@ -505,18 +506,9 @@ export function extractUrl(value) {
   return String(value || '').match(/https?:\/\/[^\s\)"]+/)?.[0] || null;
 }
 
+export { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch };
+
 const TRACKING_PARAMS = /^(?:utm_.+|fbclid|gclid|mc_cid|mc_eid|ref|referrer|source)$/i;
-// Palavras que aparecem em variações do MESMO título sem mudar do que se
-// trata ("Programa X" vs "X Program" vs "The X Scholarship") — tiradas antes
-// de comparar, pra não contarem como diferença real.
-const DISCOVERY_TITLE_NOISE = new Set([
-  'apply', 'application', 'applications', 'conference', 'funded', 'fully', 'now',
-  'open', 'opportunity', 'program', 'programme', 'programa', 'scholarship', 'bolsa',
-  'the', 'a', 'an', 'of', 'for', 'in', 'on', 'at', 'to', 'and', 'with', 'by', 'from',
-  'official', 'oficial', 'international', 'internacional', 'global', 'national', 'nacional',
-  'e', 'de', 'da', 'do', 'das', 'dos', 'no', 'na', 'nos', 'nas', 'um', 'uma', 'uns', 'umas',
-  'com', 'para', 'por', 'em', 'ao', 'aos',
-]);
 
 export function canonicalizeOpportunityUrl(value) {
   try {
@@ -534,12 +526,6 @@ export function canonicalizeOpportunityUrl(value) {
   }
 }
 
-export function discoveryTitleTokens(value) {
-  return String(value || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
-    .filter((token) => token && !DISCOVERY_TITLE_NOISE.has(token));
-}
 
 export function opportunityDiscoveryKey(link, title) {
   return `${canonicalizeOpportunityUrl(link)}|${discoveryTitleTokens(title).join(' ')}`;
@@ -560,13 +546,6 @@ export function registrableDomain(value) {
   }
 }
 
-export function discoveryTitleSimilarity(left, right) {
-  const a = new Set(discoveryTitleTokens(left));
-  const b = new Set(discoveryTitleTokens(right));
-  if (!a.size || !b.size) return 0;
-  const intersection = [...a].filter((token) => b.has(token)).length;
-  return intersection / Math.min(a.size, b.size);
-}
 
 // Ano da edição: NÃO decide se é duplicata — só serve pra saber se o
 // conteúdo precisa ser revalidado. "AI Civic Action Accelerator 2026" e
@@ -1693,8 +1672,11 @@ export async function scrapeInstagramLeads(supabase, runId) {
   if (opsError) throw opsError;
   const titulosConhecidos = (opsExistentes || []).map((row) => row.title).filter(Boolean);
   const jaEstaNoCatalogo = (caption, tituloJaAceitoNestaRodada) => {
-    const candidatos = [...titulosConhecidos, ...tituloJaAceitoNestaRodada];
-    return candidatos.some((titulo) => {
+    // Catálogo: findCatalogMatch ignora o ano da edição e aceita títulos de
+    // 3 tokens (antes eram 4 e o ano contava, então "Japan Youth Summit 2027"
+    // não batia com "Japan Youth Summit 2026" e entrou 10 vezes).
+    if (findCatalogMatch(caption, titulosConhecidos, { mode: 'caption' })) return true;
+    return tituloJaAceitoNestaRodada.some((titulo) => {
       const tokens = discoveryTitleTokens(titulo);
       return tokens.length >= 4 && discoveryTitleSimilarity(titulo, caption) === 1;
     });

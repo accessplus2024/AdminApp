@@ -58,6 +58,7 @@ import { createClient } from '@supabase/supabase-js';
 import { FONTES, FONTES_SEMPRE_ATIVAS, FILTROS } from '../lib/scraperSources.js';
 import { coletarWp, coletarRss, coletarJs } from '../lib/scraperFetch.js';
 import { passaFiltro, slugTitulo, pontuarItem } from '../lib/scraperFilters.js';
+import { findCatalogMatch } from '../lib/catalogMatch.js';
 import { extrairCandidatosDaListagem } from '../lib/listingExtractor.js';
 import { coletarReddit, fetchActiveRedditSubreddits } from '../lib/redditScraper.js';
 import { buscarCandidatosDeEnriquecimento, confirmarEnriquecimento, enriquecerAutomaticamente } from '../lib/enrichment.js';
@@ -177,6 +178,7 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
   if (postsError) throw postsError;
   if (opsError) throw opsError;
   if (rejError) throw rejError;
+  const titulosCatalogo = (opsExistentes || []).map((r) => r.title).filter(Boolean);
   const slugsConhecidos = new Set([
     ...(postsExistentes || []).map((r) => r.title_slug).filter(Boolean),
     ...(opsExistentes || []).map((r) => slugTitulo(r.title)).filter(Boolean),
@@ -223,7 +225,7 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
     // essencial pra responder "por que essa oportunidade não apareceu?".
     const info = {
       nome: site.nome, itensBrutos: 0, novosNaFila: 0, erro: null, aviso: null,
-      descartados: { semLink: 0, filtro: 0, duplicataTitulo: 0, duplicataUrl: 0 },
+      descartados: { semLink: 0, filtro: 0, duplicataTitulo: 0, jaNoCatalogo: 0, duplicataUrl: 0, acimaDoLimite: 0 },
       provaveisRepeticoes: 0,
     };
     try {
@@ -243,6 +245,9 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
         const slug = slugTitulo(item.titulo);
         // já visto nesta rodada (outro feed) OU já existe na fila/histórico/catálogo
         if (slug && slugsConhecidos.has(slug)) { info.descartados.duplicataTitulo += 1; continue; }
+        // Mesmo programa com título reescrito pelo blog ("Apply Now: X 2027
+        // (Fully Funded)" vs "X 2026" no catálogo) — o slug exato acima não pega.
+        if (findCatalogMatch(item.titulo, titulosCatalogo, { mode: 'title' })) { info.descartados.jaNoCatalogo += 1; continue; }
         if (slug) slugsConhecidos.add(slug);
         const repeticao = provavelRepeticao(item.titulo);
         if (repeticao) info.provaveisRepeticoes += 1;
@@ -262,6 +267,14 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
         const { data: existente } = await supabase.from('sentinel_posts').select('id').eq('source_url', item.link).maybeSingle();
         if (!existente) novos.push(item);
         else info.descartados.duplicataUrl += 1;
+      }
+
+      // Só os melhores N por site entram na fila (ver FILTROS.maxNovosPorSite).
+      const limite = FILTROS.maxNovosPorSite || Infinity;
+      if (novos.length > limite) {
+        novos.sort((a, b) => (b._pontos || 0) - (a._pontos || 0));
+        info.descartados.acimaDoLimite += novos.length - limite;
+        novos.length = limite;
       }
 
       if (novos.length) {

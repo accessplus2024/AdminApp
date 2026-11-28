@@ -32,7 +32,8 @@
 //   novo, só reencontra os mesmos itens de sempre.
 export const FONTES = [
   { nome: 'Opportunity Desk', url: 'https://opportunitydesk.org', metodo: 'wp', tipo: 'feed', ativo: true },
-  { nome: 'Bright Scholarship', url: 'https://brightscholarship.com', metodo: 'wp', tipo: 'feed', ativo: true },
+  // Desligada em 2026-11-28: nunca gerou nenhum lead (0 em sentinel_posts).
+  { nome: 'Bright Scholarship', url: 'https://brightscholarship.com', metodo: 'wp', tipo: 'feed', ativo: false },
   {
     nome: 'Opportunities for Youth',
     url: 'https://opportunitiesforyouth.org',
@@ -59,7 +60,7 @@ export const FONTES = [
 // Fontes que normalmente publicam com frequência. Se uma destas voltar com ZERO
 // itens brutos numa rodada, é mais provável que tenha quebrado do que "não saiu
 // nada essa semana" — vale registrar como aviso em vez de deixar passar em silêncio.
-export const FONTES_SEMPRE_ATIVAS = new Set(['opportunity desk', 'bright scholarship', 'oyaop']);
+export const FONTES_SEMPRE_ATIVAS = new Set(['opportunity desk', 'oyaop']);
 
 export const FILTROS = {
   // 7, não 30 — combina com o ritmo semanal de coleta manual (sem cron
@@ -67,7 +68,15 @@ export const FILTROS = {
   // é novo desde a última vez, não reprocessar um mês inteiro toda semana.
   dias: 7,
   maxPorSite: 60,
+  // Teto de leads NOVOS que cada site pode pôr na fila por rodada (os de maior
+  // pontuação primeiro). Antes era ilimitado: uma coleta trazia ~100 e a fila
+  // chegou a 185 esperando revisão (2026-11-28).
+  maxNovosPorSite: 10,
   exigirNivel: true,
+  // Rígido (decidido em 2026-11-28): só passa com sinal CLARO de ensino médio
+  // (nivelForte). "youth"/"young" sozinhos deixavam entrar muito programa
+  // 18-35 — continuam valendo só para a pontuação.
+  exigirNivelForte: true,
   exigirFinanceiro: true,
   exigirInternacional: false,
 
@@ -104,13 +113,16 @@ export const FILTROS = {
     'for ngos', 'grantee', 'grantees', 'consortium', 'registered organization',
     'registered organisation',
   ],
+  // Sem termos ambíguos: 'grant(s)' casava sobretudo bolsas para ORGANIZAÇÕES,
+  // 'funded' sozinho casava "funded by X", 'waiver' casava "liability waiver".
+  // As formas claras ('fully funded', 'fee waiver'...) continuam.
   financeiro: [
     'fully funded', 'fully-funded', 'fully sponsored', 'full scholarship', 'scholarship',
     'scholarships', 'financial aid', 'need-based', 'free', 'free of charge', 'free program',
     'no cost', 'cost-free', 'zero cost', 'no fee', 'no application fee', 'no participation fee',
-    'fee waiver', 'waiver', 'stipend', 'bursary', 'funded', 'tuition-free', 'tuition free',
+    'fee waiver', 'stipend', 'bursary', 'tuition-free', 'tuition free',
     'all expenses', 'expenses paid', 'all costs covered', 'covers all costs', 'travel covered',
-    'grant', 'grants', 'paid internship', 'paid opportunity', 'prize money', 'cash prize',
+    'paid internship', 'paid opportunity', 'prize money', 'cash prize',
     'bolsa', 'gratuito', 'gratuita', 'financiado', 'totalmente financiado', 'isenção',
   ],
   internacional: [

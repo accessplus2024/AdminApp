@@ -50,7 +50,7 @@ export function passaFiltro(item, filtros) {
     const forte = batePalavras(texto, filtros.nivelForte || []);
     const fraco = batePalavras(texto, filtros.nivelFraco || []);
     const adulto = batePalavras(texto, filtros.adultoMarcadores || []);
-    checagens.push(['nível', forte || (fraco && !adulto)]);
+    checagens.push(['nível', filtros.exigirNivelForte ? forte : (forte || (fraco && !adulto))]);
   }
   if (filtros.exigirFinanceiro !== false) {
     checagens.push(['financeiro', batePalavras(texto, filtros.financeiro || [])]);
