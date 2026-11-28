@@ -2,34 +2,18 @@
 //
 // Config único das fontes web do scraper (ported from the old Scrapers/sources/config.json).
 //
-// Para adicionar uma fonte nova: se for um blog WordPress, basta um objeto aqui com
-// metodo 'wp'. Se for RSS puro (sem REST), use metodo 'rss' e forneça `rss`. Se for
-// uma SPA que só mostra conteúdo com JavaScript, use metodo 'js', tipo 'listagem' —
-// essas rodam um Chromium de verdade (api/lib/scraperFetch.js#coletarJs) e depois
-// pedem pra uma IA identificar quais links são de programas de verdade
-// (api/lib/listingExtractor.js), já que a página inteira mistura menu/navegação
-// com as oportunidades. São as fontes mais caras e menos confiáveis desta lista —
-// foram tentadas de novo em 2026-08 (Stand Out Search, SnowDay, Pathspire) e
-// removidas de vez logo depois: mesmo com Chromium de verdade, só trazem
-// menu/catálogo, nunca as oportunidades (o conteúdo fica atrás de busca/filtro
-// interativo que só existe depois de cliques do usuário). Ver comentário junto
-// de FONTES abaixo antes de tentar religar qualquer uma delas.
-
-// Removidas em 2026-08-17, checado ao vivo (fetch direto, fora do app):
-// - Stand Out Search / Pathspire: a página bruta que o servidor entrega é só
-//   a casca do app (734 e 94 caracteres de texto) — a lista de programas de
-//   verdade só existe depois de JavaScript rodar no navegador do usuário e
-//   chamar uma API própria. Mesmo com Chromium de verdade (já tentado antes,
-//   ver histórico), só trazia menu/catálogo, nunca as oportunidades — não
-//   vale o custo de manter ligado sem reescrever pra imitar cliques/filtros
-//   de verdade dentro do navegador.
-// - SnowDay: a própria URL configurada (/search/free) devolve HTTP 404 — o
-//   site mudou de estrutura. Mesmo corrigindo pra /search, é a mesma
-//   situação das outras duas (SPA sem conteúdo no HTML bruto).
-// - Admissions Angle: a URL não é um feed que recebe posts novos — é UM
-//   artigo específico ("melhores programas de matemática de verão"), sempre
-//   com a mesma lista fixa. Reprocessar isso toda semana nunca traz nada
-//   novo, só reencontra os mesmos itens de sempre.
+// Para adicionar uma fonte nova: um blog WordPress precisa só de um objeto aqui
+// com metodo 'wp' (usa a API REST e cai no RSS se ela estiver bloqueada). RSS
+// puro: metodo 'rss' e o campo `rss`.
+//
+// Já tentadas e removidas (não religar sem reescrever a coleta):
+// - Stand Out Search, Pathspire, SnowDay: são apps em JavaScript; mesmo com um
+//   navegador de verdade (Chromium) só traziam menu, nunca as oportunidades.
+//   O código de Chromium saiu em 2026-11-28.
+// - Admissions Angle: era UM artigo fixo, não um feed — repetia os mesmos itens.
+// - Reddit: deixou de ser fonte de descoberta (2026-08); continua só como busca
+//   no enriquecimento de links (api/lib/enrichment.js, via Serper).
+// - Bright Scholarship: nunca gerou lead (desligada em 2026-11-28).
 export const FONTES = [
   { nome: 'Opportunity Desk', url: 'https://opportunitydesk.org', metodo: 'wp', tipo: 'feed', ativo: true },
   // Desligada em 2026-11-28: nunca gerou nenhum lead (0 em sentinel_posts).
@@ -51,10 +35,6 @@ export const FONTES = [
   },
   { nome: 'OYAOP', url: 'https://oyaop.com', metodo: 'wp', tipo: 'feed', ativo: true },
 
-  // Reddit foi removido daqui (2026-08) a pedido: deixou de ser fonte de
-  // DESCOBERTA automática. Continua disponível só no Enriquecimento (busca
-  // manual e pontual por uma oportunidade já aprovada, ver api/lib/enrichment.js),
-  // que é uma etapa separada com escopo e risco de ruído bem menores.
 ];
 
 // Fontes que normalmente publicam com frequência. Se uma destas voltar com ZERO

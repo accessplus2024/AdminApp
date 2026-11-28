@@ -44,12 +44,9 @@ export async function fetchTeam() {
 }
 
 // Adiciona um membro ao allowlist (só Admin consegue — garantido pelo RLS).
-// Isso já dá acesso: a pessoa entra com Google. Nome/foto chegam no 1º login.
-// Depois de adicionar, pede ao servidor Sentinel (local) para enviar o e-mail
-// oficial de convite do Supabase. Se o servidor estiver offline, o acesso já
-// funciona mesmo assim — só não chega e-mail.
-const SENTINEL_API = import.meta.env.VITE_SENTINEL_API || 'http://localhost:8787';
-
+// Isso já dá acesso: a pessoa entra com Google no painel; nome/foto chegam no
+// 1º login. (O antigo envio de e-mail de convite chamava um servidor local em
+// localhost:8787 que não existe mais — removido em 2026-11-28.)
 export async function inviteMember({ email, role }) {
   if (!isSupabaseConfigured) throw new Error('Supabase não configurado.');
   const limpo = String(email || '').trim().toLowerCase();
@@ -61,20 +58,6 @@ export async function inviteMember({ email, role }) {
       throw new Error('Esse e-mail já está no time.');
     }
     throw new Error(error.message);
-  }
-
-  // E-mail de convite (best-effort).
-  try {
-    const res = await fetch(SENTINEL_API + '/api/invite', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: limpo, role: role || 'Editor' }),
-    });
-    const d = await res.json();
-    if (!d.ok) return { emailSent: false, emailError: d.error || 'Falha ao enviar e-mail.' };
-    return { emailSent: true };
-  } catch {
-    return { emailSent: false, emailError: 'Servidor Sentinel offline — convite adicionado, mas sem e-mail.' };
   }
 }
 
