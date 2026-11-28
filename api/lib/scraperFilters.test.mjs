@@ -60,6 +60,14 @@ assert.equal(soGrant.passou, false, '"grant"/"funded by" não deveriam contar co
 const feeWaiver = passaFiltro({ texto: 'Summer camp for high school students with a fee waiver available.' }, FILTROS);
 assert.equal(feeWaiver.passou, true, `"fee waiver" deveria contar: ${feeWaiver.motivo}`);
 
+// Graduação (qualquer ano) é público-alvo desde 2026-11-28; pós e profissional não.
+const graduacao = passaFiltro({ texto: 'Fully funded summer research internship for undergraduate students from any country.' }, FILTROS);
+assert.equal(graduacao.passou, true, `graduação deveria passar: ${graduacao.motivo}`);
+const mestrado = passaFiltro({ texto: "Fully funded master's scholarship for international students." }, FILTROS);
+assert.equal(mestrado.passou, false, 'mestrado continua fora');
+const profissional = passaFiltro({ texto: 'Young Professionals Programme, fully funded, for undergraduate degree holders.' }, FILTROS);
+assert.equal(profissional.passou, false, 'programa para jovens profissionais continua fora');
+
 // Teto da fila e fonte desligada
 assert.equal(FILTROS.maxNovosPorSite, 10);
 console.log('ok: passaFiltro');

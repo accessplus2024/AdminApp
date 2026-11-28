@@ -4,6 +4,8 @@ import { createClient } from '@supabase/supabase-js';
 import { releaseStalePendingPosts } from './lib/staleRecovery.js';
 import { modelProviderConfig } from './lib/modelProvider.js';
 import { discoveryTitleTokens, discoveryTitleSimilarity, findCatalogMatch } from './lib/catalogMatch.js';
+import { passaFiltro } from './lib/scraperFilters.js';
+import { FILTROS } from './lib/scraperSources.js';
 
 export const config = { maxDuration: 300 };
 
@@ -1685,9 +1687,15 @@ export async function scrapeInstagramLeads(supabase, runId) {
   const tituloJaAceitoNestaRodada = [];
   let skippedKnownOpportunity = 0;
   let skippedLowScore = 0;
+  let skippedOffTarget = 0;
   const scored = [];
   for (const post of fresh) {
     if (jaEstaNoCatalogo(post.caption, tituloJaAceitoNestaRodada)) { skippedKnownOpportunity += 1; continue; }
+    // Mesmo filtro de público dos sites (ensino médio / gap year / graduação,
+    // sem pós nem profissional, com algum sinal de custo zero ou bolsa). Antes
+    // o Instagram só tinha a pontuação, e a fila chegou a 185 leads quase todos
+    // fora do público (2026-11-28).
+    if (!passaFiltro({ texto: post.caption }, FILTROS).passou) { skippedOffTarget += 1; continue; }
     const score = scorePost(post);
     if (score < MIN_DISCOVERY_SCORE) { skippedLowScore += 1; continue; }
     tituloJaAceitoNestaRodada.push(post.caption);
@@ -1704,7 +1712,7 @@ export async function scrapeInstagramLeads(supabase, runId) {
     })));
     if (error) throw error;
   }
-  return { accounts, posts, fresh, queuedPosts: scored, skippedKnownOpportunity, skippedLowScore };
+  return { accounts, posts, fresh, queuedPosts: scored, skippedKnownOpportunity, skippedLowScore, skippedOffTarget };
 }
 
 async function runDiscovery(supabase, maxCandidates, runId) {

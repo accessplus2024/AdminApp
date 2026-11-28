@@ -73,8 +73,8 @@ export const FILTROS = {
   // chegou a 185 esperando revisão (2026-11-28).
   maxNovosPorSite: 10,
   exigirNivel: true,
-  // Rígido (decidido em 2026-11-28): só passa com sinal CLARO de ensino médio
-  // (nivelForte). "youth"/"young" sozinhos deixavam entrar muito programa
+  // Rígido (decidido em 2026-11-28): só passa com sinal CLARO de ensino médio,
+  // gap year ou graduação (nivelForte). Youth summits/fóruns não são público-alvo. "youth"/"young" sozinhos deixavam entrar muito programa
   // 18-35 — continuam valendo só para a pontuação.
   exigirNivelForte: true,
   exigirFinanceiro: true,
@@ -91,6 +91,13 @@ export const FILTROS = {
     'aged 14', 'aged 15', 'aged 16', 'aged 17', 'ages 13', 'ages 14', 'ages 15', 'ages 16',
     'ages 17', 'ages 18', '13-18', '14-18', '15-18', '16-18', 'under 18', 'under 19',
     'ensino médio', 'ensino medio',
+    // Graduação (qualquer ano) também é público do Access+ (decidido em
+    // 2026-11-28): alunos de gap year e universitários usam a plataforma.
+    'undergraduate', 'undergraduates', 'undergraduate student', 'undergraduate students',
+    'bachelor', 'bachelors', "bachelor's", 'freshman', 'freshmen', 'sophomore', 'sophomores',
+    'first-year student', 'first-year students', 'first year students',
+    'college student', 'college students', 'university student', 'university students',
+    'graduação', 'graduacao', 'universitário', 'universitarios', 'universitários',
   ],
   // sinal AMBÍGUO ('young'/'youth'/'18-30') — casa programa adulto também
   nivelFraco: [
@@ -134,12 +141,11 @@ export const FILTROS = {
     'postdoc', 'postdoctoral', 'phd', 'ph.d', 'doctoral', 'doctorate', "master's", 'masters',
     "master's degree", 'master of', 'msc', 'm.sc', 'international master', 'joint master',
     'erasmus mundus', 'mba', 'postgraduate', 'post-graduate', 'graduate student',
-    'graduate students', 'graduate programme', 'graduate program', 'undergraduate',
-    'undergraduates', 'undergraduate degree', 'bachelor', "bachelor's", 'university student',
-    'university students', 'college student', 'college students', 'faculty', 'professor',
+    'graduate students', 'graduate programme', 'graduate program', 'faculty', 'professor',
     'tenure', 'early career', 'mid-career', 'young professional', 'young professionals',
-    'working professional', 'phd candidate', 'master student', 'master students',
-    'enrolled at a university', 'current university', 'million',
+    'working professional', 'phd candidate', 'master student', 'master students', 'million',
+    // (termos de graduação saíram daqui em 2026-11-28 — graduação agora é público-alvo;
+    // continua excluído só o que é pós-graduação ou profissional)
   ],
   // sinais de abertura que impedem o corte por nacionalidade
   aceitarNacionalidade: [
