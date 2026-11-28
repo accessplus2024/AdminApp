@@ -58,19 +58,33 @@ export function catalogMatchTokens(value) {
 // Procura no catálogo um título que pareça ser o mesmo programa.
 //
 //   mode 'title'   — `text` é um TÍTULO curto (post de blog). Bate quando os
-//                    dois títulos têm ≥ 3 tokens relevantes e ≥ 80% do menor
-//                    aparece no outro; títulos de só 2 tokens só batem se
+//                    dois títulos têm ≥ 3 tokens relevantes, ≥ 80% do menor
+//                    aparece no outro e o texto não é mais que ~2x o título; títulos de só 2 tokens só batem se
 //                    forem idênticos.
-//   mode 'caption' — `text` é uma LEGENDA longa (Instagram). Bate só quando
-//                    TODOS os tokens (≥ 3) de um título do catálogo aparecem
-//                    na legenda — legendas têm muitas palavras, então exigir
-//                    tudo evita falso positivo.
+//   mode 'caption' — `text` é uma LEGENDA longa (Instagram). A 1ª linha da
+//                    legenda (a manchete) é comparada como um título (regra
+//                    acima). No resto da legenda, só bate quando TODOS os
+//                    tokens de um título do catálogo com ≥ 4 tokens aparecem —
+//                    com 3 tokens soltos num texto longo dava falso positivo
+//                    (caso real: "YSEALI Professional Exchange" batia com
+//                    "Community Engagement Exchange Program").
 //   Nos dois modos, um título de catálogo com UM token só bate se esse token
 //   for distintivo (≥ 4 letras e fora de GENERIC_SINGLE) e aparecer no texto.
 //
 // Conservador de propósito: na dúvida, deixa passar (custa uma pesquisa) em vez
 // de esconder uma oportunidade nova.
 export function findCatalogMatch(text, catalogTitles, { mode = 'title' } = {}) {
+  if (mode === 'caption') {
+    const headline = String(text || '').split('\n').map((line) => line.trim()).find(Boolean) || '';
+    const byHeadline = findCatalogMatch(headline, catalogTitles, { mode: 'title' });
+    if (byHeadline) return byHeadline;
+    const body = new Set(catalogMatchTokens(text));
+    for (const title of catalogTitles || []) {
+      const known = catalogMatchTokens(title);
+      if (known.length >= 4 && known.every((token) => body.has(token))) return title;
+    }
+    return null;
+  }
   const candidate = new Set(catalogMatchTokens(text));
   if (!candidate.size) return null;
   for (const title of catalogTitles || []) {
@@ -81,12 +95,11 @@ export function findCatalogMatch(text, catalogTitles, { mode = 'title' } = {}) {
       continue;
     }
     const shared = known.filter((token) => candidate.has(token)).length;
-    if (mode === 'caption') {
-      if (known.length >= 3 && shared === known.length) return title;
-      continue;
-    }
     const smaller = Math.min(known.length, candidate.size);
-    if (smaller >= 3 && shared / smaller >= 0.8) return title;
+    // O texto não pode ser muito maior que o título conhecido: uma frase longa
+    // que só cita as mesmas palavras soltas não é o mesmo programa.
+    const closeInSize = candidate.size <= known.length * 2 + 1;
+    if (smaller >= 3 && closeInSize && shared / smaller >= 0.8) return title;
     if (smaller === 2 && known.length === 2 && candidate.size === 2 && shared === 2) return title;
   }
   return null;

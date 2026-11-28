@@ -28,7 +28,10 @@ console.log('ok: new programs are not hidden');
 
 // modo 'caption' (Instagram): todos os tokens do título do catálogo na legenda
 assert.equal(findCatalogMatch('🌏 Japan Youth Summit 2027! Apply by Jan 10. Link in bio #japan #youth', catalogo, { mode: 'caption' }), 'Japan Youth Summit 2026');
-assert.equal(findCatalogMatch('Summit for youth in Japan? Not this time — check the Korea Youth Forum', catalogo, { mode: 'caption' }), 'Japan Youth Summit 2026'); // limitação conhecida: as 3 palavras aparecem soltas
+assert.equal(findCatalogMatch('Summit for youth in Japan? Not this time — check the Korea Youth Forum', catalogo, { mode: 'caption' }), null, '3 palavras soltas numa legenda não bastam');
+// Caso real (fila de 2026-11-28): outro programa cuja legenda cita as palavras do título do catálogo
+assert.equal(findCatalogMatch('🌏 YSEALI PROFESSIONAL EXCHANGE 2026: Six-Week Professional Fellowship\n\nBuild community engagement skills through this exchange...', ['Community Engagement Exchange Program'], { mode: 'caption' }), null);
+assert.equal(findCatalogMatch('🌍 Community Engagement Exchange Program 2027: Leadership & Service\n\nApply now', ['Community Engagement Exchange Program'], { mode: 'caption' }), 'Community Engagement Exchange Program');
 assert.equal(findCatalogMatch('New youth summit in Brazil, apply now!', catalogo, { mode: 'caption' }), null);
 console.log('ok: caption mode');
 
