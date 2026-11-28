@@ -47,6 +47,8 @@ Instagram (Mon) │  (no AI)            (no AI)              (no AI)            
 - **Nothing is published on the AI's word alone.** Every fact needs a quote that appears *literally* on the official page. Approval requires an official link, an accepted cost (Gratuito / Bolsa / Totalmente Financiado), a level, and a future or rolling deadline (`mcp/reviewDecision.js`).
 - **Everything is logged.** Every run, proposal and automatic decision appears in **Sentinel → Execuções**, with its sources and API usage.
 
+**Off-target opportunities are deleted, not kept.** Discarding in the panel, a rejection in Claude's daily review, and the daily cleanup (anything marked *fora do público* that isn't published) all delete the row and keep only its title, link and reason in `discarded_opportunities`. Published opportunities are never deleted automatically.
+
 **Who counts as our audience** (see `CLAUDE.md` in the parent folder): high school, gap year, or undergraduate students of any year; opportunities open to Brazilians (Brazilian national programs, or international ones that accept Brazilians); free, or with a scholarship or full funding. **Not** our audience: youth summits/forums/conferences, graduate or professional programs, programs limited to another country, paid programs without aid, and grants for organizations.
 
 ---
@@ -65,7 +67,7 @@ Instagram (Mon) │  (no AI)            (no AI)              (no AI)            
 
 An opportunity has three independent fields:
 
-- `status`: the editorial flow (`Aprovada` = published, `Revisar` = waiting, `Rascunho` = hidden or discarded).
+- `status`: the editorial flow (`Aprovada` = published, `Revisar` = waiting, `Rascunho` = hidden draft).
 - `inscricoes`: whether applications are open (`Aberta` / `Encerrada`).
 - `qualification_status`: the Sentinel's verdict on whether Brazilian students can take part.
 
@@ -148,6 +150,7 @@ The schema lives in `supabase/migrations/`, applied in filename order. To apply 
 | `sentinel_research_proposals` | Field-by-field change proposals and automatic decisions, with evidence |
 | `sentinel_instagram_accounts` | Instagram accounts to collect (on/off in the panel) |
 | `newsletter_issues`, `newsletter_entries` | Newsletter drafts and published issues |
+| `discarded_opportunities` | Title and link of every opportunity deleted as off-target, so collection never brings it back |
 
 `admins` (the team allowlist) and `comments` were created directly in the Supabase dashboard and have no migration file yet.
 
@@ -166,7 +169,7 @@ Access is controlled by Row Level Security: the panel and the MCP server act **a
   - **no** graduate/professional terms, and **no** "only for citizens of X" restriction.
 
   "Youth" alone is not enough, because most youth summits are for ages 18–35.
-- **Duplicate check before the AI** (`catalogMatch.js`): compares the post against **every** catalog title, including discarded ones, ignoring the edition year and reworded titles. This is why a discarded opportunity does not come back.
+- **Duplicate check before the AI** (`catalogMatch.js`): compares the post against every catalog title **and** every discarded one (`discarded_opportunities`), ignoring the edition year and reworded titles. This is why a discarded opportunity does not come back.
 - **Caps**: at most 10 new leads per site per run, and at most 10 researched per day by the cron.
 
 ### 2. Research (one lead)
@@ -211,7 +214,7 @@ When an opportunity is approved (in the panel, or by Claude's daily review), the
 
 | When | What | Where it runs |
 |---|---|---|
-| 06:00 Brasília (09:00 UTC) | Collect the websites (Instagram on Mondays), filter, dedupe, research ≤ 10 leads, enrich recently approved | Vercel cron → `GET /api/cron/scrape-sources` (`vercel.json`) |
+| 06:00 Brasília (09:00 UTC) | Delete off-target unpublished opportunities, collect the websites (Instagram on Mondays), filter, dedupe, research ≤ 10 leads, enrich recently approved | Vercel cron → `GET /api/cron/scrape-sources` (`vercel.json`) |
 | 06:37 New York | Review up to 15 items in *Revisar*: approve / reject / leave for a human, then send a report | Claude scheduled task, using the MCP tools `list_review_queue` and `decide_opportunity` |
 
 The Claude task runs on the **team member's computer** where it was created (it uses the local MCP server). That computer must be on, with the Claude app open. If it isn't, that day's review is skipped. Change or pause it in Claude → Scheduled tasks.

@@ -1019,7 +1019,7 @@ server.registerTool('decide_opportunity', {
   description: [
     'Aprova, rejeita ou deixa para um humano uma oportunidade em "Revisar".',
     'approve: só funciona se TODAS as travas passarem (link oficial, não desqualificada, custo Gratuito/Bolsa/Totalmente Financiado, nível preenchido, prazo futuro ou contínuo). Você pode corrigir o link (official_link) e/ou o prazo (deadline + deadline_quote) na mesma chamada: o servidor abre o link oficial e só aceita o prazo se a citação existir literalmente na página. Aprovar dispara o enriquecimento automático de links.',
-    'reject: para itens claramente fora do público (pós-graduação/profissional, só para outro país, pago sem bolsa, youth summit/fórum, organização em vez de pessoa). Exige reason em português.',
+    'reject: para itens claramente fora do público (pós-graduação/profissional, só para outro país, pago sem bolsa, youth summit/fórum, organização em vez de pessoa). A oportunidade é EXCLUÍDA do catálogo (título e link ficam guardados para a coleta não trazê-la de novo). Exige reason em português.',
     'skip: na dúvida — o item fica em Revisar para um humano. Exige reason.',
   ].join(' '),
   inputSchema: {
@@ -1043,7 +1043,25 @@ server.registerTool('decide_opportunity', {
   const evidence = {};
 
   if (decision === 'reject') {
-    patch = { status: 'Rascunho', qualification_status: 'unqualified', qualification_reason: reason };
+    // Fora do público: registra a decisão, guarda título/link em
+    // discarded_opportunities (impede a coleta de trazer de novo) e apaga a
+    // linha do catálogo — mesma regra do botão Descartar do painel.
+    await supabase.from('sentinel_research_proposals').insert({
+      run_id: run.id, opportunity_id: id, status: 'rejected', source_url: opportunity.link,
+      original, proposed: { ...original, status: '(excluída)' }, changes: { status: { before: original.status, after: '(excluída)' } },
+      evidence, approved_fields: [], reviewed_by: user.id, reviewed_at: now,
+      notes: `Revisão diária do Claude (rejeitada e excluída do catálogo): ${reason}`,
+    });
+    const { error: logError } = await supabase.from('discarded_opportunities')
+      .insert({ opportunity_id: id, title: opportunity.title || '(sem título)', link: opportunity.link || null, reason, source: 'claude' });
+    if (logError) throw logError;
+    await supabase.from('sentinel_posts').update({ status: 'rejected', error: `Descartada pela revisão diária: ${reason}` }).eq('opportunity_id', id);
+    const { error: deleteError } = await supabase.from('opportunities').delete().eq('id', id);
+    if (deleteError) throw deleteError;
+    run.processed += 1;
+    run.rejected += 1;
+    await updateRun(supabase, run.id, { status: 'completed', requested_count: run.processed, processed_count: run.processed, succeeded_count: run.processed, completed_at: now, metadata: { day: run.day, client: 'mcp', approved: run.approved, rejected: run.rejected } });
+    return text({ id, decision, applied: true, deleted: true, title: opportunity.title, reason });
   } else {
     const candidate = { ...opportunity };
     if (officialLink) {

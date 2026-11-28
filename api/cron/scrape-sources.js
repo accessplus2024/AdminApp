@@ -133,9 +133,10 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
   // (opportunities) — assim uma oportunidade que reaparece com OUTRA url (outra
   // fonte compartilhou o mesmo programa, ou voltou numa edição futura) é descartada
   // aqui na coleta, sem gastar nem um fetch de pesquisa, muito menos uma chamada de IA.
-  const [{ data: postsExistentes, error: postsError }, { data: opsExistentes, error: opsError }, { data: rejeitadosRecentes, error: rejError }] = await Promise.all([
+  const [{ data: postsExistentes, error: postsError }, { data: opsExistentes, error: opsError }, { data: descartadas }, { data: rejeitadosRecentes, error: rejError }] = await Promise.all([
     supabase.from('sentinel_posts').select('title_slug').not('title_slug', 'is', null),
     supabase.from('opportunities').select('title'),
+    supabase.from('discarded_opportunities').select('title'),
     // Só pra checagem de repetição "parecida" abaixo (ver PROVAVEL_REPETICAO_LIMIAR):
     // pega os últimos rejeitados/duplicados/falhados, título + link + motivo — não
     // precisa do `extracted` pesado, que já pode nem existir mais (ver
@@ -147,7 +148,9 @@ export async function coletarCandidatos(supabase, { sites, userId } = {}) {
   if (postsError) throw postsError;
   if (opsError) throw opsError;
   if (rejError) throw rejError;
-  const titulosCatalogo = (opsExistentes || []).map((r) => r.title).filter(Boolean);
+  // Catálogo + descartadas (excluídas por estarem fora do público): nenhuma
+  // das duas deve voltar como lead novo.
+  const titulosCatalogo = [...(opsExistentes || []), ...(descartadas || [])].map((r) => r.title).filter(Boolean);
   const slugsConhecidos = new Set([
     ...(postsExistentes || []).map((r) => r.title_slug).filter(Boolean),
     ...(opsExistentes || []).map((r) => slugTitulo(r.title)).filter(Boolean),
@@ -458,6 +461,30 @@ export async function pesquisarCandidatos(supabase, { postIds, maxCandidates, us
 // -----------------------------------------------------------------------------
 const RETENCAO_DIAS_PROCESSADOS = 7;
 
+// Limpeza diária (2026-11-28): oportunidades marcadas como fora do público
+// (qualification_status 'unqualified') e NÃO publicadas saem do catálogo. O
+// título e o link ficam em discarded_opportunities para a coleta não trazê-las
+// de volta. Publicadas (Aprovada) nunca são apagadas automaticamente — se uma
+// delas ficar 'unqualified', um humano decide.
+export async function excluirDesqualificadas(supabase) {
+  const { data: alvo, error } = await supabase.from('opportunities')
+    .select('id, title, link, qualification_reason')
+    .eq('qualification_status', 'unqualified')
+    .neq('status', 'Aprovada');
+  if (error) throw error;
+  if (!alvo?.length) return 0;
+  const { error: logError } = await supabase.from('discarded_opportunities').insert(alvo.map((o) => ({
+    opportunity_id: o.id, title: o.title || '(sem título)', link: o.link || null,
+    reason: o.qualification_reason || 'Fora do público (Sentinel).', source: 'limpeza',
+  })));
+  if (logError) throw logError;
+  const ids = alvo.map((o) => o.id);
+  await supabase.from('sentinel_posts').update({ status: 'rejected', error: 'Excluída do catálogo: fora do público.' }).in('opportunity_id', ids);
+  const { error: deleteError } = await supabase.from('opportunities').delete().in('id', ids);
+  if (deleteError) throw deleteError;
+  return ids.length;
+}
+
 // MUDANÇA IMPORTANTE (bug real, achado com dado de produção): isso costumava
 // ser um DELETE de verdade. Só que o dedup da coleta (`coletarCandidatos`
 // acima) decide "já vi isso antes?" lendo exatamente `title_slug` desta
@@ -564,6 +591,12 @@ export default async function handler(req, res) {
       } catch (error) {
         console.error('Limpeza automática de sentinel_posts falhou:', error.message);
       }
+      let desqualificadasExcluidas = 0;
+      try {
+        desqualificadasExcluidas = await excluirDesqualificadas(supabase);
+      } catch (error) {
+        console.error('Exclusão de desqualificadas falhou:', error.message);
+      }
       // Destrava posts presos em "pending" por uma execução anterior que
       // morreu no meio (ver api/lib/staleRecovery.js) — também best-effort.
       let travadosLiberadosAutomatico = { requeued: 0, failed: 0 };
@@ -600,7 +633,7 @@ export default async function handler(req, res) {
       } catch (error) {
         console.error('Enriquecimento automático falhou:', error.message);
       }
-      res.status(200).json({ ...resultado, pesquisaAutomatica, instagramSemanal, limpezaAutomatica, enriquecimentoAutomatico, travadosLiberadosAutomatico });
+      res.status(200).json({ ...resultado, pesquisaAutomatica, instagramSemanal, limpezaAutomatica, desqualificadasExcluidas, enriquecimentoAutomatico, travadosLiberadosAutomatico });
       return;
     }
     if (req.method === 'POST') {

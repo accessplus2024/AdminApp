@@ -116,17 +116,19 @@ async function marcarPostsComoRemovidos(opportunityId, nota) {
     .eq('opportunity_id', opportunityId);
 }
 
-// Descartar uma oportunidade vinda do Sentinel (botão em "Resultados por
-// fonte"). NÃO exclui a linha: ela vai para Rascunho como fora do público.
-// Assim a coleta seguinte reconhece o mesmo programa no catálogo e não o
-// traz de novo (o filtro de duplicatas compara com todas as oportunidades,
-// inclusive as descartadas). Mesma regra da revisão diária do Claude.
+// Descartar uma oportunidade (fora do público): guarda título e link em
+// `discarded_opportunities` — é isso que impede a coleta de trazê-la de novo —
+// e APAGA a linha do catálogo. Mesma regra da revisão diária do Claude e da
+// limpeza automática do cron.
 export async function discardOpportunity(id, reason = 'Descartada manualmente no painel.') {
   garantirConfig();
+  const { data: opp, error: readError } = await supabase.from('opportunities').select('id, title, link').eq('id', id).single();
+  if (readError) throw new Error(readError.message);
+  const { error: logError } = await supabase.from('discarded_opportunities')
+    .insert({ opportunity_id: opp.id, title: opp.title || '(sem título)', link: opp.link || null, reason, source: 'painel' });
+  if (logError) throw new Error(logError.message);
   await marcarPostsComoRemovidos(id, `Descartada em ${new Date().toLocaleDateString('pt-BR')}: ${reason}`);
-  const { error } = await supabase.from('opportunities')
-    .update({ status: 'Rascunho', qualification_status: 'unqualified', qualification_reason: reason })
-    .eq('id', id);
+  const { error } = await supabase.from('opportunities').delete().eq('id', id);
   if (error) throw new Error(error.message);
 }
 

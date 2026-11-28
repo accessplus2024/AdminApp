@@ -1777,7 +1777,9 @@ export async function scrapeInstagramLeads(supabase, runId) {
   // chamada extra de rede além da leitura de `title` já feita abaixo.
   const { data: opsExistentes, error: opsError } = await supabase.from('opportunities').select('title').not('title', 'is', null);
   if (opsError) throw opsError;
-  const titulosConhecidos = (opsExistentes || []).map((row) => row.title).filter(Boolean);
+  // Descartadas (excluídas por estarem fora do público) também não voltam.
+  const { data: descartadas } = await supabase.from('discarded_opportunities').select('title');
+  const titulosConhecidos = [...(opsExistentes || []), ...(descartadas || [])].map((row) => row.title).filter(Boolean);
   const jaEstaNoCatalogo = (caption, tituloJaAceitoNestaRodada) => {
     // Catálogo: findCatalogMatch ignora o ano da edição e aceita títulos de
     // 3 tokens (antes eram 4 e o ano contava, então "Japan Youth Summit 2027"
