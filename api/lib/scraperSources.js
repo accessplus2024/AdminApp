@@ -98,6 +98,10 @@ export const FILTROS = {
     'first-year student', 'first-year students', 'first year students',
     'college student', 'college students', 'university student', 'university students',
     'graduação', 'graduacao', 'universitário', 'universitarios', 'universitários',
+    // "international students" = estudantes (geralmente de graduação) de fora
+    // do país-sede; pós-graduação continua barrada por `excluir`. Casos reais:
+    // Lester B. Pearson Scholarship, Mitacs Globalink.
+    'international student', 'international students',
   ],
   // sinal AMBÍGUO ('young'/'youth'/'18-30') — casa programa adulto também
   nivelFraco: [
@@ -120,10 +124,13 @@ export const FILTROS = {
     'for ngos', 'grantee', 'grantees', 'consortium', 'registered organization',
     'registered organisation',
   ],
-  // Sem termos ambíguos: 'grant(s)' casava sobretudo bolsas para ORGANIZAÇÕES,
-  // 'funded' sozinho casava "funded by X", 'waiver' casava "liability waiver".
-  // As formas claras ('fully funded', 'fee waiver'...) continuam.
+  // 'waiver' sozinho saiu (casava "liability waiver"). 'grant(s)' e 'funded'
+  // saíram e VOLTARAM no mesmo dia (2026-11-28): com o nível rígido, bolsa para
+  // organização já cai por falta de público estudantil, e sem eles o filtro
+  // perdia oportunidades boas (caso real: Rising Explorer Grant, para alunos
+  // de ensino médio e graduação).
   financeiro: [
+    'grant', 'grants', 'funded',
     'fully funded', 'fully-funded', 'fully sponsored', 'full scholarship', 'scholarship',
     'scholarships', 'financial aid', 'need-based', 'free', 'free of charge', 'free program',
     'no cost', 'cost-free', 'zero cost', 'no fee', 'no application fee', 'no participation fee',

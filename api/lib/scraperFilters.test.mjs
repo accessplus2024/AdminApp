@@ -55,8 +55,14 @@ assert.equal(youthComSinalForte.passou, true, `deveria passar: ${youthComSinalFo
 
 // Financeiro sem termos ambíguos: bolsa para ORGANIZAÇÕES ("grant") e "funded by"
 // não contam mais como sinal de que é grátis para o aluno.
-const soGrant = passaFiltro({ texto: 'Grant for high school clubs, funded by the XYZ Foundation.' }, FILTROS);
-assert.equal(soGrant.passou, false, '"grant"/"funded by" não deveriam contar como financeiro');
+// "grant" volta a contar (caso real: Rising Explorer Grant) — bolsa para
+// organização cai pelo nível, não pelo financeiro.
+const risingExplorer = passaFiltro({ texto: 'Rising Explorer Grant 2027: Are you a high school or undergraduate student with a research idea? Win up to $2,000.' }, FILTROS);
+assert.equal(risingExplorer.passou, true, `grant para estudantes deveria passar: ${risingExplorer.motivo}`);
+const grantOrg = passaFiltro({ texto: 'Grant opportunity for Canadian charities and qualified donees, up to $50,000.' }, FILTROS);
+assert.equal(grantOrg.passou, false, 'grant para organizações continua fora (sem público estudantil)');
+const intl = passaFiltro({ texto: 'Lester B. Pearson International Scholarship, the most prestigious award for international students. Fully funded.' }, FILTROS);
+assert.equal(intl.passou, true, `"international students" deveria contar como nível: ${intl.motivo}`);
 const feeWaiver = passaFiltro({ texto: 'Summer camp for high school students with a fee waiver available.' }, FILTROS);
 assert.equal(feeWaiver.passou, true, `"fee waiver" deveria contar: ${feeWaiver.motivo}`);
 
