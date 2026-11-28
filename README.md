@@ -80,7 +80,7 @@ api/                         Vercel serverless functions (Node). Only files NOT 
                              folder starting with "_" become functions (Hobby plan: max 12)
   sentinel.js                Sentinel: research, validation, discovery, catalog review, deadline check
   cron/scrape-sources.js     Daily cron + panel actions: collect sites, research queue, enrich links
-  lib/
+  _lib/                      Shared code (ignored by Vercel as functions because of the "_")
     scraperSources.js        Which sites are collected + the keyword filter word lists
     scraperFilters.js        Keyword filter (level, cost, nationality) — pure functions
     scraperFetch.js          WordPress REST / RSS fetching with retry
