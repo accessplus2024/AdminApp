@@ -44,6 +44,8 @@ const MODEL_LABELS = {
   'openai/gpt-oss-20b': 'GPT OSS 20B',
   'openai/gpt-oss-120b': 'GPT OSS 120B',
   'z-ai/glm-5.2': 'GLM 5.2',
+  'minimaxai/minimax-m3.1-flash': 'MiniMax M3.1 Flash',
+  'z-ai/glm-5.3-flash': 'GLM 5.3 Flash',
 };
 const SOURCE_AUTHORITY_LABELS = {
   official_rules_or_application: 'Regulamento ou inscrição oficial',

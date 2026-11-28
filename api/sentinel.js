@@ -9,7 +9,11 @@ import { FILTROS } from './lib/scraperSources.js';
 
 export const config = { maxDuration: 300 };
 
-const DEFAULT_MODELS = ['openai/gpt-oss-20b', 'z-ai/glm-5.2'];
+// A NVIDIA aposenta modelos gratuitos sem aviso no código: depois da data de
+// fim de vida, a API responde HTTP 410. openai/gpt-oss-20b saiu em 2026-11-18 e
+// z-ai/glm-5.2 em 2026-08-21 — o Sentinel inteiro parou. Em produção, prefira
+// definir SENTINEL_MODELS no Vercel; este padrão é só a rede de segurança.
+const DEFAULT_MODELS = ['minimaxai/minimax-m3.1-flash', 'z-ai/glm-5.3-flash'];
 const CONFIGURED_MODELS = (process.env.SENTINEL_MODELS || DEFAULT_MODELS.join(','))
   .split(',')
   .map((model) => model.trim())
@@ -1067,6 +1071,9 @@ function modelRequestOptions(model) {
 }
 
 function modelErrorMessage(error) {
+  if (error?.status === 410 || /\b410\b/.test(String(error?.message || ''))) {
+    return 'modelo aposentado pela NVIDIA (HTTP 410) — troque SENTINEL_MODELS no Vercel por um modelo gratuito ativo em build.nvidia.com';
+  }
   if (error?.name === 'APIConnectionTimeoutError' || /timed out|timeout/i.test(String(error?.message || error))) {
     return `Tempo limite de ${Math.round(MODEL_TIMEOUT_MS / 1000)}s excedido`;
   }

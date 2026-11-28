@@ -16,9 +16,11 @@ import { modelProviderConfig } from './modelProvider.js';
 
 // Com um provedor próprio (SENTINEL_BASE_URL), o modelo padrão da NVIDIA não
 // existe lá: usa SENTINEL_LISTING_MODEL ou o primeiro de SENTINEL_MODELS.
+// z-ai/glm-5.2 foi aposentado pela NVIDIA em 2026-08-21 (HTTP 410); agora
+// usa o primeiro de SENTINEL_MODELS também com a NVIDIA.
 const MODEL = process.env.SENTINEL_LISTING_MODEL
-  || (process.env.SENTINEL_BASE_URL && String(process.env.SENTINEL_MODELS || '').split(',')[0].trim())
-  || 'z-ai/glm-5.2';
+  || String(process.env.SENTINEL_MODELS || '').split(',')[0].trim()
+  || 'minimaxai/minimax-m3.1-flash';
 const TIMEOUT_MS = 45_000;
 
 let client = null;
