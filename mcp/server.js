@@ -990,7 +990,7 @@ server.registerPrompt('prepare_newsletter', {
         '1. Linha de base: list_newsletter_candidates, list_refresh_candidates (Aprovada e Revisar).',
         `2. Catálogo: escolha até ${maxReviews || 12} oportunidades dos grupos month_in_window, past_cycle_due e empty e rode start_review -> submit_research_brief -> submit_catalog_review em cada uma.`,
         '3. Novas: leia list_discovery_leads, descarte (dismiss_lead) só o que claramente não serve, e pesquise as promissoras com start_discovery -> submit_discovery_brief -> submit_discovery_entry. Se puder buscar na web, procure também oportunidades para estudantes brasileiros do ensino médio com prazo até o fim do próximo mês, sempre pelo link oficial e depois de check_duplicate.',
-        '4. No fim, liste em português: oportunidades novas (em Revisar), propostas de atualização (campo antes -> depois), o que já está em Revisar com prazo na janela, e o que foi rejeitado/descartado e por quê — com onde aprovar cada item no painel.',
+        '4. No fim, responda na própria conversa com um resumo em português (não publique artifact, página ou documento): oportunidades novas (em Revisar), propostas de atualização (campo antes -> depois), o que já está em Revisar com prazo na janela, e o que foi rejeitado/descartado e por quê — com onde aprovar cada item no painel.',
       ].join('\n'),
     },
   }],

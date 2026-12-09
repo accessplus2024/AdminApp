@@ -67,7 +67,7 @@ The server never calls a model itself. Your client's model reads the sources and
 - **Catalog facts are never rewritten.** Each entry's title, deadline, fees and link come from the catalog. The agent can write the entry's `summary` and `eligibility`, plus the issue's title, subject, preheader, intro and outro.
 - **Drafts only.** `update_newsletter_draft` refuses issues that are `ready` or `published`. Marking an issue ready or sent stays a human action on the Newsletter screen.
 
-Prompts: `review_opportunity` runs the whole review for an opportunity id; `prepare_newsletter` runs the newsletter prep workflow below. In Claude Code, the project skill `.claude/skills/newsletter-prep` does the same with web search and a report page — just ask for a newsletter post.
+Prompts: `review_opportunity` runs the whole review for an opportunity id; `prepare_newsletter` runs the newsletter prep workflow below. In Claude Code, the project skill `.claude/skills/newsletter-prep` does the same with web search and ends with a summary in the chat (no artifact/report page) — just ask for a newsletter post.
 
 ### New opportunities (discovery)
 

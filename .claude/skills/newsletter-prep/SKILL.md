@@ -1,11 +1,11 @@
 ---
 name: newsletter-prep
-description: Prepare the material for an Access+ newsletter issue — refresh stale catalog opportunities, research new ones (own web search + the Instagram lead queue), push everything through the Sentinel MCP so it lands as human-approvable proposals / "Revisar" rows, and publish a review report. Use when the user asks to "make a newsletter post", "prep the newsletter", "find opportunities for the newsletter", or similar.
+description: Prepare the material for an Access+ newsletter issue — refresh stale catalog opportunities, research new ones (own web search + the Instagram lead queue), push everything through the Sentinel MCP so it lands as human-approvable proposals / "Revisar" rows, and give the user a review summary in the chat. Use when the user asks to "make a newsletter post", "prep the newsletter", "find opportunities for the newsletter", or similar.
 ---
 
 # Newsletter prep (Access+)
 
-Goal: the user reviews/approves, then builds the newsletter themselves. You do NOT create the newsletter draft unless they ask. Your output is a **shareable report page** listing every change you put in front of them and where to approve it.
+Goal: the user reviews/approves, then builds the newsletter themselves. You do NOT create the newsletter draft unless they ask. Your output is a **summary in the chat (CLI)** listing every change you put in front of them and where to approve it. Do NOT publish an artifact/report page or any other document unless the user explicitly asks for one.
 
 Everything goes through the `access-sentinel` MCP tools. Nothing you do publishes: catalog changes become **proposals** (Sentinel screen → "Revisar catálogo"), new opportunities become rows with status **Revisar** (Catálogo). Human control is a product principle — never work around it.
 
@@ -19,14 +19,14 @@ An opportunity can go in an issue only if: status `Aprovada`, not `unqualified`,
 - `whoami` (confirm the session works; if it fails, tell the user to run `npm run mcp:login`).
 - `list_newsletter_candidates` → what is already eligible.
 - `list_refresh_candidates` (status `Aprovada`) → counts per bucket + `window_end`.
-- `list_refresh_candidates` with `status: "Revisar"` → the human approval queue. Items in it with an in-window deadline are the fastest wins; list them first in the report.
+- `list_refresh_candidates` with `status: "Revisar"` → the human approval queue. Items in it with an in-window deadline are the fastest wins; list them first in the summary.
 
 ### 1. Refresh the catalog (existing opportunities)
 Pick from buckets in this order: `month_in_window`, `past_cycle_due`, `empty`, then `month_soon`. Each `start_review` dumps full sources into context, so **triage first**:
 - Glance at the title/link; skip obvious dead programs. (`research_url` is not cheaper than a review — it returns the same sources.)
 - Cap: ~6–8 reviews per session unless the user asks for more (each review still returns ~20–60 KB of sources in step 1).
 - The panel keeps only the 15 newest runs and deleting a run deletes its pending proposals; until the pruning fix in `api/sentinel.js` is deployed, tell the user to approve the session's run soon.
-- Watch the deadline field in every proposal: the validator can drop a correct deadline (e.g. "open through Dec 11") or recover a wrong yearless one. Flag those in the report as "reject + set manually".
+- Watch the deadline field in every proposal: the validator can drop a correct deadline (e.g. "open through Dec 11") or recover a wrong yearless one. Flag those in the summary as "reject + set manually".
 
 For each pick: `start_review` → `submit_research_brief` → `submit_catalog_review` (do the coverage check if asked). Follow the returned instructions literally. Quotes must be copied **verbatim** from the returned sources, with the exact URL. Record: proposal status, changed fields (before → after), validation notes.
 
@@ -47,13 +47,13 @@ Two lead sources, same pipeline:
 
 For each discovery: `start_discovery` → `submit_discovery_brief` → `submit_discovery_entry`. If the sources are the wrong program, `abandon_discovery`. Outcomes: `created` (now in Revisar), `duplicate` (catalog untouched → maybe `start_review`), `rejected` (not for Brazilian youth).
 
-### 3. Report (shareable page)
-Publish one artifact page (load the artifact design guidance first). Sections:
-1. **Summary** — eligible now vs. eligible if everything is approved; `window_end`.
-2. **Approve first: Revisar queue items with in-window deadlines.**
-3. **New opportunities** (created in Revisar): title, deadline, type, cost, official link, why it qualifies, validation notes. Where to approve: Catálogo → filter "Revisar".
-4. **Catalog updates** (proposals): opportunity, field-by-field before → after, source link, validation notes. Where to approve: Sentinel → "Revisar catálogo" → the run.
-5. **Rejected / duplicates / dismissed leads** — one line each with the reason, so nothing is silently lost.
-6. **Not done** — leads left in the queue, buckets not reviewed, failures.
+### 3. Summary (in the chat — no artifact)
+Reply directly in the chat with a markdown summary. Do NOT publish an artifact, doc or page, and do not call the artifact/docs guide tools for this. Keep it scannable (short sections, one line per item where possible). Sections:
+1. **Resumo** — eligible now vs. eligible if everything is approved; `window_end`.
+2. **Aprovar primeiro:** Revisar queue items with in-window deadlines.
+3. **Novas oportunidades** (created in Revisar): title, deadline, type, cost, official link, why it qualifies, validation notes. Where to approve: Catálogo → filter "Revisar".
+4. **Atualizações do catálogo** (proposals): opportunity, changed fields before → after, validation notes. Where to approve: Sentinel → "Revisar catálogo" → the run.
+5. **Rejeitadas / duplicadas / leads descartados** — one line each with the reason, so nothing is silently lost.
+6. **Não feito** — leads left in the queue, buckets not reviewed, failures.
 
-Write the report in Portuguese (the team's language) unless the user asks otherwise. In the chat, give a short summary + the link.
+Write the summary in Portuguese (the team's language) unless the user asks otherwise.
